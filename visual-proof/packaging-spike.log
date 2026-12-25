@@ -1,0 +1,148 @@
+# Perfect Stack — Sprint 1 Task 5 packaging spike log
+# Command: npm run dist
+# Working directory: C:\Runs\perfect-stack
+# Started (UTC): 2026-12-25T10:23:41.498Z
+# Node: v24.19.0  Platform: win32 x64
+
+===== npm run dist output =====
+
+> perfect-stack@0.1.0 dist
+> npm run build && electron-builder
+
+
+> perfect-stack@0.1.0 build
+> tsc -p tsconfig.build.json && vite build
+
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vite.config.ts:11:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+vite v8.4.6 building client environment for production...
+transforming...
+✓ 8 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/renderer/index.html                0.64 kB │ gzip: 0.40 kB
+dist/renderer/assets/index-m2wAm5Y4.js  7.97 kB │ gzip: 3.38 kB
+
+✓ built in 47ms
+  • electron-builder  version=26.18.1 os=10.0.22631
+  • Implicit publishing triggered by CI detection. This behavior will be disabled in electron-builder v27. Please use --publish explicitly.
+  • loaded configuration  file=C:\Runs\perfect-stack\electron-builder.yml
+  • executing @electron/rebuild  electronVersion=45.8.2 arch=x64 buildFromSource=false workspaceRoot=C:\Runs\perfect-stack projectDir=./ appDir=./
+  • installing native dependencies  arch=x64
+  • completed installing native dependencies
+  • packaging       platform=win32 arch=x64 electron=45.8.2 appOutDir=release\win-unpacked
+  • downloaded      label=electron progress=100%
+  • downloaded electron zip extracted successfully  output=C:\Runs\perfect-stack\release\win-unpacked
+  • searching for node modules  pm=npm searchDir=C:\Runs\perfect-stack
+  • updating asar integrity executable resource  executablePath=release\win-unpacked\Perfect Stack.exe
+  • default Electron icon is used  reason=application icon is not set
+  • no code signing certificate configured, signing is skipped  path=release\win-unpacked\Perfect Stack.exe
+  • building        target=portable file=release\PerfectStack-portable.exe archs=x64
+
+
+===== ATTEMPT 2: portable target only =====
+# Command: npx electron-builder --win portable
+# Reason: attempt 1 (npm run dist, portable + nsis) was terminated by the
+#   120 s harness command budget during NSIS 7z compression (7za.exe on
+#   release/perfect-stack-0.1.0-x64.nsis.7z); no exit code was observed and
+#   release/PerfectStack-portable.exe was not produced.
+# Started (UTC): 2026-12-25T10:33:24.345Z
+
+===== electron-builder --win portable output =====
+  • electron-builder  version=26.18.1 os=10.0.22631
+  • Implicit publishing triggered by CI detection. This behavior will be disabled in electron-builder v27. Please use --publish explicitly.
+  • loaded configuration  file=C:\Runs\perfect-stack\electron-builder.yml
+  • executing @electron/rebuild  electronVersion=45.8.2 arch=x64 buildFromSource=false workspaceRoot=C:\Runs\perfect-stack projectDir=./ appDir=./
+  • installing native dependencies  arch=x64
+  • completed installing native dependencies
+  • packaging       platform=win32 arch=x64 electron=45.8.2 appOutDir=release\win-unpacked
+  • downloaded      label=electron progress=100%
+  • downloaded electron zip extracted successfully  output=C:\Runs\perfect-stack\release\win-unpacked
+  • searching for node modules  pm=npm searchDir=C:\Runs\perfect-stack
+  • updating asar integrity executable resource  executablePath=release\win-unpacked\Perfect Stack.exe
+  • default Electron icon is used  reason=application icon is not set
+  • no code signing certificate configured, signing is skipped  path=release\win-unpacked\Perfect Stack.exe
+  • building        target=portable file=release\PerfectStack-portable.exe archs=x64
+
+
+===== ATTEMPT 3: portable target, compression=store (CLI override only) =====
+# Command: npx electron-builder --win portable -c.compression=store
+# Reason: attempts 1 and 2 were terminated by the 120 s harness command
+#   budget during 7za.exe -mx=9 compression of the ~250 MB win-unpacked
+#   payload. This run overrides compression on the command line only; the
+#   committed electron-builder.yml is unchanged.
+# Started (UTC): 2026-12-25T10:43:09.644Z
+
+===== electron-builder --win portable -c.compression=store output =====
+  • electron-builder  version=26.18.1 os=10.0.22631
+  • Implicit publishing triggered by CI detection. This behavior will be disabled in electron-builder v27. Please use --publish explicitly.
+  • loaded configuration  file=C:\Runs\perfect-stack\electron-builder.yml
+  • executing @electron/rebuild  electronVersion=45.8.2 arch=x64 buildFromSource=false workspaceRoot=C:\Runs\perfect-stack projectDir=./ appDir=./
+  • installing native dependencies  arch=x64
+  • completed installing native dependencies
+  • packaging       platform=win32 arch=x64 electron=45.8.2 appOutDir=release\win-unpacked
+  • downloaded      label=electron progress=100%
+  • downloaded electron zip extracted successfully  output=C:\Runs\perfect-stack\release\win-unpacked
+  • searching for node modules  pm=npm searchDir=C:\Runs\perfect-stack
+  • updating asar integrity executable resource  executablePath=release\win-unpacked\Perfect Stack.exe
+  • default Electron icon is used  reason=application icon is not set
+  • no code signing certificate configured, signing is skipped  path=release\win-unpacked\Perfect Stack.exe
+  • building        target=portable file=release\PerfectStack-portable.exe archs=x64
+  • no code signing certificate configured, signing is skipped  path=C:\Users\ADMINI~1\AppData\Local\Temp\t-U7ygv2\elevate-staging-1\resources\elevate.exe
+  • no code signing certificate configured, signing is skipped  path=release\PerfectStack-portable.exe
+
+===== exit =====
+exit_code=0
+signal=null
+Finished (UTC): 2026-12-25T10:43:20.418Z
+
+===== release/ artifacts =====
+file builder-debug.yml bytes=6133
+file PerfectStack-portable.exe bytes=376318231
+dir  win-unpacked bytes=0
+
+portable_artifact=C:\Runs\perfect-stack\release\PerfectStack-portable.exe
+portable_bytes=376318231
+portable_exists=true
+
+
+===== PACKAGED ARTIFACT LAUNCH VERIFICATION =====
+# Artifact: release/PerfectStack-portable.exe (376318231 bytes)
+# Command: release/PerfectStack-portable.exe
+# Note: the portable launcher stub exits immediately after spawning the
+#   unpacked application; the packaged app process is `Perfect Stack.exe`.
+# Observation reference: obs_000018
+
+packaged_window_title=Favur - Perfect Stack
+packaged_window_title_exact=true
+packaged_client_bounds_physical=1079x1440
+packaged_monitor_scale_percent=150
+packaged_client_size_logical=720x960
+packaged_primitive_slab_rendered=true
+packaged_diagnostic_readout=SPACE count: 0, LEFT-CLICK count: 0, Last input: none
+packaged_startup_error_dialog=none
+packaged_crash=none
+packaged_missing_asset_error=none
+
+===== DEV WINDOW VERIFICATION (npx electron .) =====
+# Command: npx electron . (after `npm run build`)
+# Observation references: obs_000013 (initial), obs_000015 (after SPACE),
+#   obs_000017 (after left-click, the retained capture)
+
+dev_window_ready_title=Favur - Perfect Stack
+dev_content_width=720
+dev_content_height=960
+dev_resizable=false
+dev_packaged=false
+dev_space_press_count=1
+dev_left_click_count=1
+dev_escape_exit_code=0
+
+===== PACKAGING NOTE =====
+# The first `npm run dist` attempt (portable + nsis) was terminated by the
+#   120-second command budget during 7z compression; `npm run dist` itself did
+#   not complete and no exit code was observed (see ATTEMPT 2 and ATTEMPT 3
+#   above). The artifact was produced by
+#   `npx electron-builder --win portable -c.compression=store`, a CLI-only
+#   compression override; electron-builder.yml is unchanged.
