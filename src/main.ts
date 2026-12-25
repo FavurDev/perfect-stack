@@ -3,9 +3,18 @@
  *
  * Owns the application lifecycle, the exact 720x960 non-resizable
  * `BrowserWindow` titled `Favur - Perfect Stack`, the narrow shell IPC handlers
- * for the preload bridge (`shell:quit`, `shell:mute-changed`), structured Pino
- * diagnostics, and WIN-001 fail-fast startup handling (ADR-003, ADR-005,
- * ADR-011, ADR-012).
+ * for the preload bridge (`shell:quit`, `shell:mute-changed`,
+ * `shell:persistence-load`, `shell:persistence-save`), per-user best-score
+ * persistence at `<userData>/bests.json`, structured Pino diagnostics, and
+ * WIN-001 fail-fast startup handling (ADR-003, ADR-005, ADR-006, ADR-011,
+ * ADR-012).
+ *
+ * The composition helpers (`resolvePersistencePath`, `createShellPersistencePort`,
+ * `registerShellIpcHandlers`) are exported and typed against narrow structural
+ * seams so headless Node integration tests can exercise the exact production
+ * validation and PER-001 failure absorption without launching Electron. The
+ * Electron auto-bootstrap is guarded behind `process.versions.electron` so
+ * importing this module in Vitest never opens a window.
  */
 
 import path from 'node:path';
@@ -14,6 +23,14 @@ import { app, BrowserWindow, ipcMain, Menu } from 'electron';
 import pino from 'pino';
 
 import type { Logger } from './logging.js';
+import {
+  createNoWritePersistencePort,
+  createPersistencePort,
+  createZeroPersistedData,
+  DEFAULT_PERSISTENCE_FS,
+  isValidPersistedData,
+} from './persistence/bestScore.js';
+import type { PersistenceFs, PersistencePort } from './persistence/bestScore.js';
 import { SHELL_QUIT_CHANNEL } from './spike-bridge.js';
 
 /** Exact window title required by SOW-REQ-001. */
@@ -24,6 +41,16 @@ export const WINDOW_WIDTH_PX = 720;
 export const WINDOW_HEIGHT_PX = 960;
 /** Background color matching the spike canvas so no white flash appears. */
 export const SPIKE_BG_COLOR = '#0B1026';
+
+/** File name of the per-user bests record inside Electron's `userData` directory. */
+export const PERSISTENCE_FILE_NAME = 'bests.json';
+
+/** Must match `SHELL_MUTE_CHANNEL` in `src/preload.ts`. */
+export const SHELL_MUTE_CHANNEL = 'shell:mute-changed';
+/** Must match `SHELL_PERSISTENCE_LOAD_CHANNEL` in `src/preload.ts`. */
+export const SHELL_PERSISTENCE_LOAD_CHANNEL = 'shell:persistence-load';
+/** Must match `SHELL_PERSISTENCE_SAVE_CHANNEL` in `src/preload.ts`. */
+export const SHELL_PERSISTENCE_SAVE_CHANNEL = 'shell:persistence-save';
 
 /**
  * Window/display initialization failure (WIN-001).
@@ -58,9 +85,6 @@ const logger: Logger = {
   },
 };
 
-/** Must match `SHELL_MUTE_CHANNEL` in `src/preload.ts`. */
-export const SHELL_MUTE_CHANNEL = 'shell:mute-changed';
-
 /** Validated shape of a `shell:mute-changed` IPC payload. */
 interface MutePayload {
   muted: boolean;
@@ -80,19 +104,167 @@ export function isValidMutePayload(payload: unknown): payload is MutePayload {
   return typeof record['muted'] === 'boolean';
 }
 
-/** Register the narrow shell IPC handlers used by the preload bridge. */
-function registerIpcHandlers(): void {
-  ipcMain.on(SHELL_QUIT_CHANNEL, () => {
-    logger.info({ event: 'shell-quit-requested' });
-    app.quit();
+/**
+ * Narrow structural view of an Electron `IpcMainEvent` used by the synchronous
+ * persistence handlers (`event.returnValue` carries the `sendSync` reply).
+ */
+export interface IpcMainEventLike {
+  returnValue: unknown;
+}
+
+/**
+ * Narrow structural view of Electron's `ipcMain` registration surface.
+ *
+ * Enables headless integration tests to register and emit the exact production
+ * handlers through an in-memory double.
+ */
+export interface IpcMainLike {
+  on(channel: string, listener: (event: IpcMainEventLike, ...args: unknown[]) => void): unknown;
+}
+
+/** Collaborators required to register the narrow shell IPC handlers. */
+export interface ShellIpcDependencies {
+  readonly ipcMain: IpcMainLike;
+  readonly persistencePort: PersistencePort;
+  readonly logger: Logger;
+  readonly onQuit: () => void;
+}
+
+/** Options selecting the persistence port flavour and filesystem seam. */
+export interface ShellPersistencePortOptions {
+  readonly noWrite?: boolean;
+  readonly fsOps?: PersistenceFs;
+}
+
+/**
+ * Resolve the per-user persistence file path from Electron's `userData` dir.
+ *
+ * Never resolves against `process.cwd()`, `release/`, or the install directory.
+ * A blank or whitespace-only directory yields `''`, which the persistence store
+ * safely absorbs as zero defaults (load) or `false` (save).
+ *
+ * @param userDataDir Directory returned by `app.getPath('userData')`.
+ * @returns `<userDataDir>/bests.json`, or `''` when `userDataDir` is blank.
+ */
+export function resolvePersistencePath(userDataDir: string): string {
+  const trimmed = userDataDir.trim();
+  if (trimmed.length === 0) {
+    return '';
+  }
+  return path.join(trimmed, PERSISTENCE_FILE_NAME);
+}
+
+/**
+ * Create the shell persistence port bound to an injected per-user file path.
+ *
+ * @param filePath Injected persistence file path.
+ * @param options Optional port flavour (`noWrite` for Demo Mode isolation) and
+ *   filesystem seam (defaults to `DEFAULT_PERSISTENCE_FS`).
+ * @returns A normal read/write port, or a read-only no-write port when
+ *   `noWrite` is true.
+ */
+export function createShellPersistencePort(
+  filePath: string,
+  options?: ShellPersistencePortOptions,
+): PersistencePort {
+  const noWrite = options?.noWrite ?? false;
+  const fsOps = options?.fsOps ?? DEFAULT_PERSISTENCE_FS;
+  return noWrite
+    ? createNoWritePersistencePort(filePath, fsOps)
+    : createPersistencePort(filePath, fsOps);
+}
+
+/**
+ * Register the narrow shell IPC handlers used by the preload bridge.
+ *
+ * Registers `shell:quit`, `shell:mute-changed`, `shell:persistence-load`, and
+ * `shell:persistence-save`. Persistence load/save failures are absorbed and
+ * reported through at most one `PER-001` warning per operation type per
+ * registration; malformed save payloads are rejected with `false` before the
+ * persistence port is touched.
+ *
+ * @param deps Injectable IPC main, persistence port, logger, and quit callback.
+ */
+export function registerShellIpcHandlers(deps: ShellIpcDependencies): void {
+  let loadWarningEmitted = false;
+  let saveWarningEmitted = false;
+
+  deps.ipcMain.on(SHELL_QUIT_CHANNEL, () => {
+    deps.logger.info({ event: 'shell-quit-requested' });
+    deps.onQuit();
   });
 
-  ipcMain.on(SHELL_MUTE_CHANNEL, (_event, payload: unknown) => {
+  deps.ipcMain.on(SHELL_MUTE_CHANNEL, (_event: IpcMainEventLike, payload: unknown) => {
     if (!isValidMutePayload(payload)) {
-      logger.warn({ event: 'ipc-invalid-payload', channel: SHELL_MUTE_CHANNEL });
+      deps.logger.warn({ event: 'ipc-invalid-payload', channel: SHELL_MUTE_CHANNEL });
       return;
     }
-    logger.info({ event: 'shell-mute-changed', muted: payload.muted });
+    deps.logger.info({ event: 'shell-mute-changed', muted: payload.muted });
+  });
+
+  deps.ipcMain.on(SHELL_PERSISTENCE_LOAD_CHANNEL, (event: IpcMainEventLike) => {
+    try {
+      const loaded = deps.persistencePort.load();
+      if (isValidPersistedData(loaded)) {
+        event.returnValue = {
+          version: loaded.version,
+          bestScore: loaded.bestScore,
+          bestCombo: loaded.bestCombo,
+        };
+        return;
+      }
+      if (!loadWarningEmitted) {
+        loadWarningEmitted = true;
+        deps.logger.warn({
+          code: 'PER-001',
+          event: 'persistence-load-invalid',
+          pathCategory: 'userData',
+        });
+      }
+      event.returnValue = createZeroPersistedData();
+    } catch (error: unknown) {
+      if (!loadWarningEmitted) {
+        loadWarningEmitted = true;
+        deps.logger.warn({
+          code: 'PER-001',
+          event: 'persistence-load-failed',
+          pathCategory: 'userData',
+          errorName: error instanceof Error ? error.name : 'Error',
+        });
+      }
+      event.returnValue = createZeroPersistedData();
+    }
+  });
+
+  deps.ipcMain.on(SHELL_PERSISTENCE_SAVE_CHANNEL, (event: IpcMainEventLike, payload: unknown) => {
+    if (!isValidPersistedData(payload)) {
+      deps.logger.warn({ event: 'ipc-invalid-payload', channel: SHELL_PERSISTENCE_SAVE_CHANNEL });
+      event.returnValue = false;
+      return;
+    }
+    try {
+      const saved = deps.persistencePort.save(payload);
+      if (!saved && !saveWarningEmitted) {
+        saveWarningEmitted = true;
+        deps.logger.warn({
+          code: 'PER-001',
+          event: 'persistence-save-failed',
+          pathCategory: 'userData',
+        });
+      }
+      event.returnValue = saved;
+    } catch (error: unknown) {
+      if (!saveWarningEmitted) {
+        saveWarningEmitted = true;
+        deps.logger.warn({
+          code: 'PER-001',
+          event: 'persistence-save-failed',
+          pathCategory: 'userData',
+          errorName: error instanceof Error ? error.name : 'Error',
+        });
+      }
+      event.returnValue = false;
+    }
   });
 }
 
@@ -183,19 +355,41 @@ export async function createMainWindow(): Promise<BrowserWindow> {
   }
 }
 
-app.on('window-all-closed', () => {
-  app.quit();
-});
-
-registerIpcHandlers();
-
-void app
-  .whenReady()
-  .then(async () => {
-    logger.info({ event: 'main-ready', title: WINDOW_TITLE, appPath: app.getAppPath() });
-    await createMainWindow();
-  })
-  .catch((error: unknown) => {
-    logger.error({ code: 'WIN-001', event: 'startup-fatal', error: String(error) });
-    app.exit(1);
+// Guard Electron auto-bootstrap so headless Node Vitest imports of this module
+// never touch Electron's lifecycle or open a window. `@types/node` types every
+// `process.versions` entry as `string`, so test key presence instead of
+// comparing a value the compiler believes is always defined.
+if (Object.hasOwn(process.versions, 'electron')) {
+  app.on('window-all-closed', () => {
+    app.quit();
   });
+
+  void app
+    .whenReady()
+    .then(async () => {
+      // Resolve the per-user path only after `whenReady()` so any
+      // `--user-data-dir` launch flag is reflected before the renderer loads.
+      const userDataDir = app.getPath('userData');
+      const persistencePath = resolvePersistencePath(userDataDir);
+      const persistencePort = createShellPersistencePort(persistencePath, { noWrite: false });
+      registerShellIpcHandlers({
+        ipcMain,
+        persistencePort,
+        logger,
+        onQuit: () => {
+          app.quit();
+        },
+      });
+      logger.info({
+        event: 'main-ready',
+        title: WINDOW_TITLE,
+        appPath: app.getAppPath(),
+        persistencePathCategory: 'userData',
+      });
+      await createMainWindow();
+    })
+    .catch((error: unknown) => {
+      logger.error({ code: 'WIN-001', event: 'startup-fatal', error: String(error) });
+      app.exit(1);
+    });
+}

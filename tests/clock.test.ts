@@ -189,7 +189,9 @@ interface RecordingContext {
   readonly fillRects: FillRectCall[];
   readonly strokeRects: FillRectCall[];
   readonly fillTexts: FillTextCall[];
-  readonly setTransform: ReturnType<typeof vi.fn<(a: number, b: number, c: number, d: number, e: number, f: number) => void>>;
+  readonly setTransform: ReturnType<
+    typeof vi.fn<(a: number, b: number, c: number, d: number, e: number, f: number) => void>
+  >;
 }
 
 /** Build a structural `Canvas2DContextLike` fake that records every draw call. */
@@ -197,7 +199,8 @@ function createRecordingContext(): RecordingContext {
   const fillRects: FillRectCall[] = [];
   const strokeRects: FillRectCall[] = [];
   const fillTexts: FillTextCall[] = [];
-  const setTransform = vi.fn<(a: number, b: number, c: number, d: number, e: number, f: number) => void>();
+  const setTransform =
+    vi.fn<(a: number, b: number, c: number, d: number, e: number, f: number) => void>();
   const ctx: Canvas2DContextLike = {
     fillStyle: '',
     strokeStyle: '',
@@ -328,12 +331,12 @@ describe('fixed-step clock', () => {
     expect(() => clock.advance(Number.NaN, preload.state, DEFAULT_SIM_CONFIG)).toThrow(
       InvalidNumericStateError,
     );
-    expect(() => clock.advance(Number.POSITIVE_INFINITY, preload.state, DEFAULT_SIM_CONFIG)).toThrow(
-      InvalidNumericStateError,
-    );
-    expect(() => clock.advance(Number.NEGATIVE_INFINITY, preload.state, DEFAULT_SIM_CONFIG)).toThrow(
-      InvalidNumericStateError,
-    );
+    expect(() =>
+      clock.advance(Number.POSITIVE_INFINITY, preload.state, DEFAULT_SIM_CONFIG),
+    ).toThrow(InvalidNumericStateError);
+    expect(() =>
+      clock.advance(Number.NEGATIVE_INFINITY, preload.state, DEFAULT_SIM_CONFIG),
+    ).toThrow(InvalidNumericStateError);
     expect(clock.getAccumulatorMs()).toBe(accumulatorBefore);
     expect(clock.getAccumulatorMs()).toBe(5);
     expect(preload.state.step).toBe(stepBefore);
@@ -422,9 +425,7 @@ describe('fixed-step clock', () => {
     // Act / Assert: Title prompt is drawn at the ADR-010 baseline
     const titleRecording = createRecordingContext();
     renderFirstLightFrame(titleRecording.ctx, snapshotOf(createRun(SEED, DEFAULT_SIM_CONFIG), 0));
-    expect(
-      titleRecording.fillTexts.some((call) => call.y === PROMPT_BASELINE_Y_PX),
-    ).toBe(true);
+    expect(titleRecording.fillTexts.some((call) => call.y === PROMPT_BASELINE_Y_PX)).toBe(true);
 
     // Act / Assert: null 2D context throws a clear Error
     const nullCanvas = createFakeCanvas(null);

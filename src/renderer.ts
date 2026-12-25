@@ -25,6 +25,7 @@ import log from 'loglevel';
 import { createInputAdapter } from './input/input.js';
 import type { KeyEventTarget, PointerEventTarget } from './input/input.js';
 import type { Logger } from './logging.js';
+import type { ShellBridgeApi } from './preload.js';
 import { createFirstLightRenderer, createFixedStepClock } from './render/canvas.js';
 import type {
   BestsView,
@@ -84,6 +85,129 @@ export interface PersistencePortLike {
   save(data: PersistedData): boolean;
 }
 
+/** Schema version accepted by the renderer persistence adapter (matches `PERSISTENCE_SCHEMA_VERSION`). */
+const RENDERER_PERSISTENCE_SCHEMA_VERSION = 1;
+
+/**
+ * Safe zero defaults returned whenever persisted bests are missing, invalid, or
+ * unreadable. Frozen so a caller cannot mutate the shared fallback.
+ */
+const ZERO_PERSISTED_DATA: PersistedData = Object.freeze({
+  version: RENDERER_PERSISTENCE_SCHEMA_VERSION,
+  bestScore: 0,
+  bestCombo: 0,
+});
+
+/** Return `true` when `value` is a finite non-negative integer. */
+function isNonNegativeInteger(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * Validate an untrusted persisted record against the schema-v1 contract.
+ *
+ * Inlined here (rather than imported from `src/persistence/bestScore.ts`)
+ * because the renderer bundle must never pull in Node's `node:fs`; validation
+ * is the only persistence logic the renderer needs.
+ *
+ * @param value Candidate record from the shell bridge or an injected port.
+ * @returns `true` when `value` is a schema-v1 record with finite non-negative
+ *   integer `bestScore` and `bestCombo` fields.
+ */
+function isValidRendererPersistedData(value: unknown): value is PersistedData {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  if (record['version'] !== RENDERER_PERSISTENCE_SCHEMA_VERSION) {
+    return false;
+  }
+  if (!isNonNegativeInteger(record['bestScore'])) {
+    return false;
+  }
+  if (!isNonNegativeInteger(record['bestCombo'])) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Adapt the optional `window.shellBridge` into a fail-safe `PersistencePortLike`.
+ *
+ * A missing bridge, a malformed reply, or a throwing bridge call all degrade to
+ * safe zero defaults (load) or `false` (save) without throwing to gameplay
+ * (ADR-006, PER-001). At most one `PER-001` warning is emitted per operation
+ * type so a persistently failing bridge cannot flood the log.
+ *
+ * @param shellBridge Optional preload bridge exposing synchronous persistence.
+ * @param logger Structured logger for bounded `PER-001` diagnostics.
+ * @returns A port whose `load()` never throws and whose `save()` never throws.
+ */
+export function createRendererPersistencePort(
+  shellBridge: Pick<ShellBridgeApi, 'loadPersisted' | 'savePersisted'> | undefined,
+  logger: Logger,
+): PersistencePortLike {
+  let loadWarningEmitted = false;
+  let saveWarningEmitted = false;
+
+  const load = (): PersistedData => {
+    if (shellBridge === undefined) {
+      return { ...ZERO_PERSISTED_DATA };
+    }
+    try {
+      const loaded: unknown = shellBridge.loadPersisted();
+      if (isValidRendererPersistedData(loaded)) {
+        return {
+          version: loaded.version,
+          bestScore: loaded.bestScore,
+          bestCombo: loaded.bestCombo,
+        };
+      }
+      if (!loadWarningEmitted) {
+        loadWarningEmitted = true;
+        logger.warn({ code: 'PER-001', event: 'renderer-persistence-load-invalid' });
+      }
+      return { ...ZERO_PERSISTED_DATA };
+    } catch (error: unknown) {
+      if (!loadWarningEmitted) {
+        loadWarningEmitted = true;
+        logger.warn({
+          code: 'PER-001',
+          event: 'renderer-persistence-load-failed',
+          error: String(error),
+        });
+      }
+      return { ...ZERO_PERSISTED_DATA };
+    }
+  };
+
+  const save = (data: PersistedData): boolean => {
+    if (shellBridge === undefined) {
+      return false;
+    }
+    try {
+      const saved = shellBridge.savePersisted(data);
+      if (!saved && !saveWarningEmitted) {
+        saveWarningEmitted = true;
+        logger.warn({ code: 'PER-001', event: 'renderer-persistence-save-failed' });
+      }
+      return saved;
+    } catch (error: unknown) {
+      if (!saveWarningEmitted) {
+        saveWarningEmitted = true;
+        logger.warn({
+          code: 'PER-001',
+          event: 'renderer-persistence-save-failed',
+          error: String(error),
+        });
+      }
+      return false;
+    }
+  };
+
+  return { load, save };
+}
+
 /** Options for {@link createCommandDispatcher}. */
 export interface DispatcherOptions {
   /** Finite integer run seed. */
@@ -138,8 +262,11 @@ const VALID_COMMANDS: ReadonlySet<string> = new Set<GameCommand>([
 
 /** Deep-freeze a copy of the authoritative run state so callers cannot mutate it. */
 function freezeSnapshot(state: RunState): RunState {
-  const frozenTower: readonly Slab[] = Object.freeze(state.tower.map((slab) => Object.freeze({ ...slab })));
-  const frozenActive: Slab | null = state.activeSlab === null ? null : Object.freeze({ ...state.activeSlab });
+  const frozenTower: readonly Slab[] = Object.freeze(
+    state.tower.map((slab) => Object.freeze({ ...slab })),
+  );
+  const frozenActive: Slab | null =
+    state.activeSlab === null ? null : Object.freeze({ ...state.activeSlab });
   const frozenPlacementSteps: readonly number[] = Object.freeze([...state.placementSteps]);
   return Object.freeze({
     seed: state.seed,
@@ -169,13 +296,25 @@ export function createCommandDispatcher(options: DispatcherOptions): CommandDisp
   let currentState: RunState = createRun(options.seed, config);
   const clock = createFixedStepClock();
 
-  let bests: PersistedData = { version: 1, bestScore: 0, bestCombo: 0 };
+  let bests: PersistedData = { ...ZERO_PERSISTED_DATA };
   if (options.persistencePort !== undefined) {
     try {
-      const loaded = options.persistencePort.load();
-      bests = { version: loaded.version, bestScore: loaded.bestScore, bestCombo: loaded.bestCombo };
-    } catch (error) {
-      options.logger.warn({ event: 'persistence-load-failed', error: String(error) });
+      const loaded: unknown = options.persistencePort.load();
+      if (isValidRendererPersistedData(loaded)) {
+        bests = {
+          version: loaded.version,
+          bestScore: loaded.bestScore,
+          bestCombo: loaded.bestCombo,
+        };
+      } else {
+        options.logger.warn({ code: 'PER-001', event: 'persistence-load-invalid' });
+      }
+    } catch (error: unknown) {
+      options.logger.warn({
+        code: 'PER-001',
+        event: 'persistence-load-failed',
+        error: String(error),
+      });
     }
   }
 
@@ -183,6 +322,7 @@ export function createCommandDispatcher(options: DispatcherOptions): CommandDisp
   let lastPlacement: PlacementResult | null = null;
   let inFlight = false;
   let disposed = false;
+  let saveWarningEmitted = false;
 
   const getSnapshot = (): RunState => freezeSnapshot(currentState);
 
@@ -235,14 +375,34 @@ export function createCommandDispatcher(options: DispatcherOptions): CommandDisp
             const nextBestScore = Math.max(bests.bestScore, currentState.score);
             const nextBestCombo = Math.max(bests.bestCombo, currentState.bestCombo);
             if (nextBestScore > bests.bestScore || nextBestCombo > bests.bestCombo) {
-              bests = { version: 1, bestScore: nextBestScore, bestCombo: nextBestCombo };
+              bests = {
+                version: RENDERER_PERSISTENCE_SCHEMA_VERSION,
+                bestScore: nextBestScore,
+                bestCombo: nextBestCombo,
+              };
               if (options.persistencePort !== undefined) {
-                // PER-001: a failed save returns false and is absorbed without throwing.
-                options.persistencePort.save({
-                  version: 1,
-                  bestScore: nextBestScore,
-                  bestCombo: nextBestCombo,
-                });
+                // PER-001: a failed or throwing save is absorbed so Game Over and
+                // restart stay unblocked; at most one warning per dispatcher.
+                try {
+                  const saved = options.persistencePort.save({
+                    version: RENDERER_PERSISTENCE_SCHEMA_VERSION,
+                    bestScore: nextBestScore,
+                    bestCombo: nextBestCombo,
+                  });
+                  if (!saved && !saveWarningEmitted) {
+                    saveWarningEmitted = true;
+                    options.logger.warn({ code: 'PER-001', event: 'persistence-save-failed' });
+                  }
+                } catch (error: unknown) {
+                  if (!saveWarningEmitted) {
+                    saveWarningEmitted = true;
+                    options.logger.warn({
+                      code: 'PER-001',
+                      event: 'persistence-save-failed',
+                      error: String(error),
+                    });
+                  }
+                }
               }
             }
           }
@@ -312,7 +472,10 @@ export function createCommandDispatcher(options: DispatcherOptions): CommandDisp
  * @param origin `'normal'` for physical play or `'demo'` for a synthetic demo client.
  * @returns A client exposing `origin`, `send()`, and `getSnapshot()`.
  */
-export function createCommandClient(dispatcher: CommandDispatcher, origin: CommandOrigin): CommandClient {
+export function createCommandClient(
+  dispatcher: CommandDispatcher,
+  origin: CommandOrigin,
+): CommandClient {
   return {
     origin,
     send: (command: GameCommand, expectedStep?: number): CommandResult =>
@@ -419,10 +582,12 @@ export function bootstrapRenderer(): void {
   }
 
   try {
+    const persistencePort = createRendererPersistencePort(window.shellBridge, rendererLogger);
     const dispatcher = createCommandDispatcher({
       seed: 1,
       config: DEFAULT_SIM_CONFIG,
       logger: rendererLogger,
+      persistencePort,
       onQuit: () => {
         window.shellBridge?.requestQuit();
       },

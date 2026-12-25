@@ -43,25 +43,48 @@ Additional helper scripts:
 
 - **Development:** `npm run dev` builds the project and then launches Electron (`npm run build && electron .`).
 - **Packaging:** `npm run dist` builds and then packages the Windows desktop app with electron-builder, producing `release/PerfectStack-portable.exe`.
+- **Isolated per-user data:** pass `--user-data-dir=<path>` to Electron (for example `npx electron . --user-data-dir=C:	emp\perfect-stack-run1`) to launch against a dedicated temporary data directory without touching the host `%APPDATA%` profile.
+
+## Controls
+
+| Input                 | Action                                                               |
+| --------------------- | -------------------------------------------------------------------- |
+| `SPACE` or Left-Click | Start the run (from Title) or place the active slab (during Playing) |
+| `R`                   | Restart the run (from Game Over)                                     |
+| `M`                   | Toggle mute state                                                    |
+| `Escape`              | Quit the application                                                 |
+
+## Persistence
+
+- **Location:** best score and best combo are stored per user at `<Electron userData>/bests.json` (resolved from `app.getPath('userData')`). The file is never written to the repository, `release/`, or the install directory.
+- **Schema:** version 1 JSON record `{ "version": 1, "bestScore": <int>, "bestCombo": <int> }`. Writes are atomic: a same-directory temporary file is written, `fsync`ed, and renamed over the target, so a crash never leaves a half-written record.
+- **Failure behavior (PER-001):** missing, empty, corrupt, schema-incompatible, or unwritable storage is absorbed silently. Loads fall back to zero defaults (`bestScore: 0, bestCombo: 0`) and failed saves return `false`; the window still starts and gameplay continues without surfacing a storage error to the player. At most one `PER-001` warning is logged per operation type.
+- **Sandbox boundary:** the renderer runs with `sandbox: true`, `contextIsolation: true`, and `nodeIntegration: false`. All filesystem access happens in the Electron main process and crosses the preload bridge synchronously (`shell:persistence-load` / `shell:persistence-save`), so the first Title frame shows loaded bests without async flicker.
+- **Demo isolation:** a no-write persistence port (`createNoWritePersistencePort`) reads existing bests for display but never modifies the normal-player `bests.json`.
 
 ## Project Layout
 
 ```text
 .
 ├── src/
-│   ├── main.ts              # Electron main-process entry point (window, IPC, lifecycle)
-│   ├── preload.ts           # Context-isolated preload bridge exposed to the renderer
-│   ├── renderer.ts          # Renderer entry point (canvas and input wiring)
+│   ├── main.ts              # Electron main-process entry (window, IPC, lifecycle, per-user persistence)
+│   ├── preload.ts           # Context-isolated preload bridge (quit, mute, synchronous persistence)
+│   ├── renderer.ts          # Renderer composition root (dispatcher, persistence adapter, bootstrap)
 │   ├── index.html           # Renderer HTML shell loaded by the main process
 │   ├── logging.ts           # Project-owned logger seam
 │   ├── spike-bridge.ts      # Spike-only diagnostic bridge (excluded from release presentation)
+│   ├── simulation/          # Pure deterministic simulation core (11 modules: run, fsm, geometry, …)
+│   ├── persistence/
+│   │   ├── bestScore.ts     # Atomic per-user best-score/best-combo store and persistence ports
+│   │   └── replay.ts        # Deterministic replay-backed mini-run behavior
 │   ├── render/
-│   │   └── canvas.ts        # Canvas 2D renderer for the primitive slab and spike readout
-│   └── input/
-│       └── input.ts         # SPACE and left-click input observation
+│   │   └── canvas.ts        # Fixed-step first-light Canvas 2D renderer and readout
+│   ├── input/
+│   │   └── input.ts         # Physical SPACE / left-click / R / M / Escape input adapter
+│   └── assets/              # Packaged static assets (copied to resources/assets)
 ├── tests/                   # Vitest suites (tests/**/*.test.ts)
-├── docs/                    # Architecture, specs and platform runbooks
-├── visual-proof/            # Retained visual-proof captures, manifest and packaging log
+├── docs/                    # Design references: asset-ui-manifest.md, audio-direction.md, simulation-spikes.md
+├── visual-proof/            # Retained captures (01-gui-window-spike.png, 02-first-light.png), manifest, packaging log
 ├── dist/                    # TypeScript + Vite build output (gitignored)
 ├── release/                 # electron-builder packaging output
 ├── package.json             # Manifest, scripts and dependency ranges
@@ -86,26 +109,30 @@ Additional helper scripts:
 
 ## Current Status
 
-- The real Electron window is implemented: the window title is exactly `Favur - Perfect Stack` and the drawable area is a fixed 720×960 logical pixels, non-resizable, set via `useContentSize`.
-- The GUI/packaging spike is complete: `visual-proof/01-gui-window-spike.png` is captured from the running window, and `release/PerfectStack-portable.exe` is produced and launches without a startup error.
-- The spike's primitive slab, spike palette and diagnostic readout are spike-only scaffolding and are excluded from later release presentation.
-- `npm test` currently runs the simulation suites owned by Task 3/4 (5 files, 109 tests passing at the time of the last run). This GUI/packaging spike task added no tests of its own, so the spike itself has no automated test coverage.
-- Coverage thresholds (100% over `src/simulation/**` and `src/persistence/**`) are configured. `src/simulation/**` now exists with suites from Task 3/4, while `src/persistence/**` does not exist yet; coverage was not measured by this spike task.
-- Packaging is configured for Windows only. macOS and Linux targets are documented as out of scope for this baseline and are not built.
+- **Milestone 1 (deterministic core):** the pure simulation core under `src/simulation/**` is complete and covered at 100% statements/branches/functions/lines.
+- **Milestone 2 (first light):** the real Electron window (`Favur - Perfect Stack`, fixed 720×960 logical drawable area, non-resizable) runs the validated command dispatcher, fixed-step first-light renderer, physical input adapter, and per-user persistence wiring. `visual-proof/02-first-light.png` is captured from the running window after one real SPACE placement and one real left-click placement (`SCORE 2`, `LEVEL: 2`, `BEST: 0`, `BEST COMBO: 0`, `LAST: SUCCESS (width 120px)`, three settled slabs and one active slab); `visual-proof/01-gui-window-spike.png` is preserved unchanged.
+- **Persistence:** safe per-user best-score/best-combo storage (`src/persistence/bestScore.ts`) and replay-backed mini-run behavior (`src/persistence/replay.ts`) are wired through the main-process IPC handlers and the sandboxed preload bridge; corrupt or unwritable storage is absorbed without blocking startup or play.
+- **Coverage:** `npm run test:coverage` reports 100% statements, branches, functions and lines over `src/simulation/**` and `src/persistence/**` (the configured coverage scope).
+- **Spike scaffolding:** the Sprint 1 spike palette and diagnostic readout remain spike-only and are excluded from later release presentation.
+- **Packaging:** configured for Windows only (`release/PerfectStack-portable.exe`); macOS and Linux targets are out of scope for this baseline and are not built.
 
-## Recorded Setup Results
+## Recorded Validation Results
 
-Measured on the host on 2026-12-25:
+Measured on the host on 2026-12-25 (Milestone 2):
 
-| Command                | Exit | Result                                                              |
-| ---------------------- | ---- | ------------------------------------------------------------------- |
-| `node --version`       | 0    | `v24.19.0`                                                          |
-| `npm --version`        | 0    | `11.14.1`                                                           |
-| `npm ci`               | 0    | `added 424 packages in 8s`; `package-lock.json` unchanged           |
-| `npm run format:check` | 1    | Task 1 files pass; two Task 2 docs still unformatted at time of run |
-| `npm run lint`         | 0    | no errors                                                           |
-| `npm run typecheck`    | 0    | no errors                                                           |
-| `npm run build`        | 0    | emitted `dist/main.js` and `dist/main.js.map`                       |
-| `npm test`             | 1    | `vitest run` ran non-interactively: "No test files found"           |
+| Command                 | Exit | Result                                                                                                       |
+| ----------------------- | ---- | ------------------------------------------------------------------------------------------------------------ |
+| `npm run typecheck`     | 0    | `tsc --noEmit` — no errors                                                                                   |
+| `npm run lint`          | 0    | `eslint .` — no errors or warnings                                                                           |
+| `npm test`              | 0    | `vitest run` — 15 files, 205 tests passed (includes `tests/persistenceIntegration.test.ts`)                  |
+| `npm run test:coverage` | 0    | 205 tests passed; 100% statements/branches/functions/lines over `src/simulation/**` and `src/persistence/**` |
+| `npm run build`         | 0    | emitted `dist/main.js`, `dist/preload.js`, and `dist/renderer/` (Vite bundle)                                |
+| `npm run format:check`  | 0    | `prettier --check .` — all matched files use Prettier code style                                             |
 
-Full command output, process references and the resolved dependency versions are recorded in `docs/platform/toolchain-baseline.md`.
+Live real-window observations (each from its own isolated `--user-data-dir` launch):
+
+- **Run 1 — real inputs:** SPACE started the run (Title → Playing) and a second SPACE placed the first slab (`SCORE 1`, `LEVEL: 1`, `LAST: SUCCESS (width 201px)`); one real left-click then placed the second slab (`SCORE 2`, `LEVEL: 2`, `LAST: SUCCESS (width 120px)`), each input producing exactly one placement. `visual-proof/02-first-light.png` was captured from this run.
+- **Run 2 — fresh-load bests:** with a pre-seeded `bests.json` (`{"version":1,"bestScore":7,"bestCombo":4}`) in the isolated user-data directory, the initial Title frame displayed `BEST: 7`, `BEST COMBO: 4`, `SCORE 0`, `STATE: Title`.
+- **Run 3 — corrupt storage:** with malformed JSON (`{corrupt-json`) in `bests.json`, the exact `Favur - Perfect Stack` window still started, showed `BEST: 0`, `BEST COMBO: 0`, `SCORE 0`, `STATE: Title`, accepted a real SPACE start and a real SPACE placement (`SCORE 1`, `LEVEL: 1`, `LAST: SUCCESS (width 216px)`), and exited cleanly with no storage error surfaced to the player; the malformed file was left untouched.
+
+The proof manifest in `visual-proof/README.md` records the retained captures.

@@ -157,7 +157,10 @@ function isOrdinarySlice(state: RunState): boolean {
 function isPerfectAlignment(state: RunState): boolean {
   const active = activeSlabOf(state);
   const offset = Math.abs(active.centerX - topSlab(state).centerX);
-  return offset <= DEFAULT_SIM_CONFIG.perfectTolerancePx && computeOverlap(topSlab(state), active).overlapWidth > 0;
+  return (
+    offset <= DEFAULT_SIM_CONFIG.perfectTolerancePx &&
+    computeOverlap(topSlab(state), active).overlapWidth > 0
+  );
 }
 
 /** Predicate for a complete miss: the active slab does not overlap the support at all. */
@@ -308,10 +311,7 @@ describe('command dispatcher parity (normal vs synthetic demo client)', () => {
       { command: 'place' },
       { command: 'restart' },
     ]);
-    const demoTitleIllegal = runScript(demoClient, [
-      { command: 'place' },
-      { command: 'restart' },
-    ]);
+    const demoTitleIllegal = runScript(demoClient, [{ command: 'place' }, { command: 'restart' }]);
 
     // Act: Playing state illegal start, same-step duplicate, and stale expectedStep
     normalClient.send('start');
@@ -340,17 +340,11 @@ describe('command dispatcher parity (normal vs synthetic demo client)', () => {
       { command: 'start' },
       { command: 'place' },
     ]);
-    const demoGameOverIllegal = runScript(demoClient, [
-      { command: 'start' },
-      { command: 'place' },
-    ]);
+    const demoGameOverIllegal = runScript(demoClient, [{ command: 'start' }, { command: 'place' }]);
 
     // Assert
     expect(normalTitleIllegal).toEqual(demoTitleIllegal);
-    expect(normalTitleIllegal.map((entry) => entry.reason)).toEqual([
-      'wrong-state',
-      'wrong-state',
-    ]);
+    expect(normalTitleIllegal.map((entry) => entry.reason)).toEqual(['wrong-state', 'wrong-state']);
     expect(normalPlayingIllegal).toEqual(demoPlayingIllegal);
     expect(normalPlayingIllegal[0]?.reason).toBe('wrong-state');
     expect(normalDuplicate).toEqual(demoDuplicate);
@@ -547,7 +541,11 @@ describe('simulation baseline helpers used by the dispatcher suite', () => {
     const firstPlacement = place(overlapState, MISS_CONFIG);
     // Step past the placement step: the next slab spawns clear of the support, so
     // placing at the same step would be rejected as a same-step duplicate.
-    const missState = stepUntil(step(firstPlacement.state, MISS_CONFIG), MISS_CONFIG, isCompleteMiss);
+    const missState = stepUntil(
+      step(firstPlacement.state, MISS_CONFIG),
+      MISS_CONFIG,
+      isCompleteMiss,
+    );
     const missPlacement = place(missState, MISS_CONFIG);
 
     // Assert

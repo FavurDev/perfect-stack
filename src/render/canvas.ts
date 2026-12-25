@@ -221,7 +221,8 @@ function drawTowerSlab(
     return;
   }
   const leftX = screenPos.x - slab.width / 2;
-  const fill = slab.role === 'base' ? BASE_FILL : slab.level % 2 === 0 ? PLACED_FILL_EVEN : PLACED_FILL_ODD;
+  const fill =
+    slab.role === 'base' ? BASE_FILL : slab.level % 2 === 0 ? PLACED_FILL_EVEN : PLACED_FILL_ODD;
   const stroke = slab.role === 'base' ? BASE_STROKE : PLACED_STROKE;
   ctx.fillStyle = fill;
   ctx.fillRect(leftX, screenPos.y, slab.width, slab.height);
@@ -288,7 +289,11 @@ function drawPrompt(ctx: Canvas2DContextLike, runState: RunState): void {
     ctx.font = 'bold 16px Consolas, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText('SPACE or Left-Click to Start  |  ESC to Quit', WINDOW_WIDTH_PX / 2, PROMPT_BASELINE_Y_PX);
+    ctx.fillText(
+      'SPACE or Left-Click to Start  |  ESC to Quit',
+      WINDOW_WIDTH_PX / 2,
+      PROMPT_BASELINE_Y_PX,
+    );
   } else if (runState.state === 'GameOver') {
     ctx.fillStyle = TEXT_PRIMARY;
     ctx.font = 'bold 16px Consolas, monospace';
