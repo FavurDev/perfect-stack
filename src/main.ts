@@ -1,10 +1,11 @@
 /**
- * @fileoverview Electron main-process entry for the Perfect Stack GUI spike.
+ * @fileoverview Electron main-process entry for Perfect Stack.
  *
  * Owns the application lifecycle, the exact 720x960 non-resizable
- * `BrowserWindow` titled `Favur - Perfect Stack`, the narrow IPC handlers for
- * the preload bridge, structured Pino diagnostics, and WIN-001 fail-fast
- * startup handling (ADR-003, ADR-005, ADR-011, ADR-012).
+ * `BrowserWindow` titled `Favur - Perfect Stack`, the narrow shell IPC handlers
+ * for the preload bridge (`shell:quit`, `shell:mute-changed`), structured Pino
+ * diagnostics, and WIN-001 fail-fast startup handling (ADR-003, ADR-005,
+ * ADR-011, ADR-012).
  */
 
 import path from 'node:path';
@@ -13,7 +14,7 @@ import { app, BrowserWindow, ipcMain, Menu } from 'electron';
 import pino from 'pino';
 
 import type { Logger } from './logging.js';
-import { SHELL_QUIT_CHANNEL, SPIKE_INPUT_CHANNEL, type SpikeInputKind } from './spike-bridge.js';
+import { SHELL_QUIT_CHANNEL } from './spike-bridge.js';
 
 /** Exact window title required by SOW-REQ-001. */
 export const WINDOW_TITLE = 'Favur - Perfect Stack';
@@ -57,43 +58,41 @@ const logger: Logger = {
   },
 };
 
-/** Validated shape of a `spike:input-observed` IPC payload. */
-interface SpikeInputPayload {
-  kind: SpikeInputKind;
-  count: number;
+/** Must match `SHELL_MUTE_CHANNEL` in `src/preload.ts`. */
+export const SHELL_MUTE_CHANNEL = 'shell:mute-changed';
+
+/** Validated shape of a `shell:mute-changed` IPC payload. */
+interface MutePayload {
+  muted: boolean;
 }
 
 /**
- * Validate an untrusted IPC payload from the renderer.
+ * Validate an untrusted mute-notification IPC payload from the renderer.
  *
  * @param payload Raw value received on the IPC channel.
- * @returns True when the payload has a known kind and a finite positive integer count.
+ * @returns True when the payload is a non-null object with a boolean `muted` field.
  */
-function isValidSpikeInputPayload(payload: unknown): payload is SpikeInputPayload {
+export function isValidMutePayload(payload: unknown): payload is MutePayload {
   if (typeof payload !== 'object' || payload === null) {
     return false;
   }
   const record = payload as Record<string, unknown>;
-  const kind = record['kind'];
-  const count = record['count'];
-  const kindValid = kind === 'space' || kind === 'left-click';
-  const countValid = typeof count === 'number' && Number.isInteger(count) && count > 0;
-  return kindValid && countValid;
+  return typeof record['muted'] === 'boolean';
 }
 
-/** Register the narrow IPC handlers used by the preload bridge. */
+/** Register the narrow shell IPC handlers used by the preload bridge. */
 function registerIpcHandlers(): void {
-  ipcMain.on(SPIKE_INPUT_CHANNEL, (_event, payload: unknown) => {
-    if (!isValidSpikeInputPayload(payload)) {
-      logger.warn({ event: 'ipc-invalid-payload', channel: SPIKE_INPUT_CHANNEL });
-      return;
-    }
-    logger.info({ event: 'spike-input-observed', kind: payload.kind, count: payload.count });
-  });
-
   ipcMain.on(SHELL_QUIT_CHANNEL, () => {
     logger.info({ event: 'shell-quit-requested' });
     app.quit();
+  });
+
+  ipcMain.on(SHELL_MUTE_CHANNEL, (_event, payload: unknown) => {
+    if (!isValidMutePayload(payload)) {
+      logger.warn({ event: 'ipc-invalid-payload', channel: SHELL_MUTE_CHANNEL });
+      return;
+    }
+    logger.info({ event: 'shell-mute-changed', muted: payload.muted });
   });
 }
 

@@ -1,132 +1,215 @@
 /**
- * @fileoverview Physical DOM input adapter for the GUI spike.
+ * @fileoverview Physical input adapter mapping keyboard and primary mouse events
+ * to documented `GameCommand` values.
  *
- * Captures real `SPACE`, primary left-click, and `Escape` events in the spike
- * window and guarantees each physical `SPACE` press and each physical
- * left-click is observed exactly once:
- * - `SPACE` ignores OS key-repeat (`event.repeat`) and uses a `spaceDown`
- *   latch cleared on `keyup` and on window `blur`.
- * - Left-click listens only to `mousedown` with `event.button === 0` (never
- *   both `mousedown` and `click`), ignoring middle/right/auxiliary buttons.
- * - `dispose()` is idempotent and removes every listener.
+ * Mapping (Milestone 2):
+ * - `SPACE` emits `'start'` on `'Title'` and `'place'` otherwise.
+ * - Primary left-click (`mousedown` with `button === 0` only) emits `'start'` on
+ *   `'Title'` and `'place'` otherwise.
+ * - `R` emits `'restart'`, `M` emits `'toggleMute'`, `Escape` emits `'quit'`.
+ * - Every other key (including `D`, `Enter`, arrows) is ignored in this milestone.
+ *
+ * One physical action produces at most one command: OS key-repeat
+ * (`event.repeat`) and a per-key hold latch (cleared on `keyup` and window
+ * `blur`) suppress duplicates, and mouse input listens only to `mousedown`
+ * (never `click`). `dispose()` is idempotent and removes every listener.
+ *
+ * The adapter depends on narrow structural event-target interfaces rather than
+ * DOM globals, so it runs headlessly in Vitest's Node environment and accepts
+ * the real `Window`/`HTMLCanvasElement` in Electron without casts.
  */
 
 import type { Logger } from '../logging.js';
-import type { SpikeInputKind } from '../spike-bridge.js';
+import type { GameCommand, GameState } from '../simulation/index.js';
 
-/** Physical input kinds the GUI spike observes. */
-export type { SpikeInputKind };
-
-/** One observed physical input with its running 1-based count. */
-export interface SpikeInputEvent {
-  kind: SpikeInputKind;
-  count: number;
-  timestampMs: number;
+/**
+ * Minimal structural keyboard event consumed by the adapter.
+ *
+ * `preventDefault` is a function-typed property (not a method declaration) so
+ * callers and tests can pass or spy on it as a standalone function reference.
+ */
+export interface KeyEventLike {
+  readonly code: string;
+  readonly key: string;
+  readonly repeat: boolean;
+  readonly preventDefault: () => void;
 }
 
-/** Dependencies and callbacks for {@link createSpikeInput}. */
-export interface SpikeInputOptions {
-  /** Window-level target for keyboard and blur events. */
-  windowTarget: Window;
-  /** Canvas target for primary mouse-button events. */
-  canvasTarget: HTMLCanvasElement;
-  /** Structured logger for input diagnostics. */
-  logger: Logger;
-  /** Called once per observed physical input. */
-  onInput: (event: SpikeInputEvent) => void;
-  /** Called when the user requests a clean quit (Escape). */
-  onQuit: () => void;
-}
-
-/** Handle returned by {@link createSpikeInput}. */
-export interface SpikeInputHandle {
-  /** Remove all listeners. Safe to call more than once. */
-  dispose: () => void;
-  /** Current observation counts per input kind. */
-  getCounts: () => { space: number; leftClick: number };
+/** Minimal structural mouse event consumed by the adapter. */
+export interface MouseEventLike {
+  readonly button: number;
+  readonly preventDefault: () => void;
 }
 
 /**
- * Attach physical input listeners for the GUI spike.
- *
- * @param options Targets, logger and callbacks.
- * @returns A handle exposing `dispose()` and `getCounts()`.
+ * Structural listener signature. `never` is the bottom type, so any concrete
+ * handler `(event: KeyEventLike) => void` is assignable here, and real DOM
+ * targets (`addEventListener(type: string, listener: (event: never) => void)`)
+ * as well as in-memory fakes satisfy the interface without casts.
  */
-export function createSpikeInput(options: SpikeInputOptions): SpikeInputHandle {
-  let spaceCount = 0;
-  let leftClickCount = 0;
+type EventListenerLike = (event: never) => void;
+
+/** Structural keyboard/blur event target (satisfied by `Window`). */
+export interface KeyEventTarget {
+  addEventListener(type: string, listener: EventListenerLike): void;
+  removeEventListener(type: string, listener: EventListenerLike): void;
+}
+
+/** Structural pointer event target (satisfied by `HTMLCanvasElement`). */
+export interface PointerEventTarget {
+  addEventListener(type: string, listener: EventListenerLike): void;
+  removeEventListener(type: string, listener: EventListenerLike): void;
+}
+
+/** Dependencies and callbacks for {@link createInputAdapter}. */
+export interface InputAdapterOptions {
+  /** Window-level target for keyboard and blur events. */
+  readonly windowTarget: KeyEventTarget;
+  /** Canvas target for primary mouse-button events. */
+  readonly canvasTarget: PointerEventTarget;
+  /** Structured logger for input diagnostics. */
+  readonly logger: Logger;
+  /** Read the current authoritative game state to resolve SPACE/click semantics. */
+  readonly getState: () => GameState;
+  /** Called once per emitted command. */
+  readonly onCommand: (command: GameCommand) => void;
+}
+
+/** Handle returned by {@link createInputAdapter}. */
+export interface InputAdapterHandle {
+  /** Remove all listeners. Safe to call more than once. */
+  readonly dispose: () => void;
+}
+
+/** True when the key event is the SPACE key. */
+function isSpace(event: KeyEventLike): boolean {
+  return event.code === 'Space' || event.key === ' ';
+}
+
+/** True when the key event is the R (restart) key. */
+function isRestart(event: KeyEventLike): boolean {
+  return event.code === 'KeyR' || event.key === 'r' || event.key === 'R';
+}
+
+/** True when the key event is the M (mute) key. */
+function isMute(event: KeyEventLike): boolean {
+  return event.code === 'KeyM' || event.key === 'm' || event.key === 'M';
+}
+
+/** True when the key event is the Escape (quit) key. */
+function isEscape(event: KeyEventLike): boolean {
+  return event.code === 'Escape' || event.key === 'Escape';
+}
+
+/**
+ * Attach physical input listeners and emit validated `GameCommand` values.
+ *
+ * @param options Targets, logger, state reader, and command callback.
+ * @returns A handle exposing an idempotent `dispose()`.
+ */
+export function createInputAdapter(options: InputAdapterOptions): InputAdapterHandle {
   let spaceDown = false;
+  let restartDown = false;
+  let muteDown = false;
+  let quitDown = false;
   let disposed = false;
 
-  const isSpaceEvent = (event: KeyboardEvent): boolean =>
-    event.code === 'Space' || event.key === ' ';
+  const resolvePrimaryActionCommand = (): GameCommand =>
+    options.getState() === 'Title' ? 'start' : 'place';
 
-  const handleKeyDown = (event: KeyboardEvent): void => {
+  const handleKeyDown = (event: KeyEventLike): void => {
     if (disposed) {
       return;
     }
 
-    if (event.code === 'Escape' && !event.repeat) {
-      event.preventDefault();
-      options.logger.info({ event: 'spike-quit-input', key: 'Escape' });
-      options.onQuit();
-      return;
-    }
-
-    if (isSpaceEvent(event)) {
-      // Suppress page scroll and default button activation for SPACE.
+    if (isSpace(event)) {
       event.preventDefault();
       if (event.repeat || spaceDown) {
         return;
       }
       spaceDown = true;
-      spaceCount += 1;
-      const payload: SpikeInputEvent = {
-        kind: 'space',
-        count: spaceCount,
-        timestampMs: event.timeStamp,
-      };
-      options.logger.info({ event: 'spike-input-observed', kind: 'space', count: spaceCount });
-      options.onInput(payload);
+      const command = resolvePrimaryActionCommand();
+      options.logger.debug({ event: 'input-command', source: 'space', command });
+      options.onCommand(command);
+      return;
     }
+
+    if (isRestart(event)) {
+      event.preventDefault();
+      if (event.repeat || restartDown) {
+        return;
+      }
+      restartDown = true;
+      options.logger.debug({ event: 'input-command', source: 'key-r', command: 'restart' });
+      options.onCommand('restart');
+      return;
+    }
+
+    if (isMute(event)) {
+      event.preventDefault();
+      if (event.repeat || muteDown) {
+        return;
+      }
+      muteDown = true;
+      options.logger.debug({ event: 'input-command', source: 'key-m', command: 'toggleMute' });
+      options.onCommand('toggleMute');
+      return;
+    }
+
+    if (isEscape(event)) {
+      event.preventDefault();
+      if (event.repeat || quitDown) {
+        return;
+      }
+      quitDown = true;
+      options.logger.info({ event: 'input-command', source: 'escape', command: 'quit' });
+      options.onCommand('quit');
+      return;
+    }
+
+    // All other keys (including D, Enter, arrows) are ignored in Milestone 2.
   };
 
-  const handleKeyUp = (event: KeyboardEvent): void => {
-    if (isSpaceEvent(event)) {
+  const handleKeyUp = (event: KeyEventLike): void => {
+    if (isSpace(event)) {
       spaceDown = false;
     }
+    if (isRestart(event)) {
+      restartDown = false;
+    }
+    if (isMute(event)) {
+      muteDown = false;
+    }
+    if (isEscape(event)) {
+      quitDown = false;
+    }
   };
 
-  const handleWindowBlur = (): void => {
-    // Reset the latch if focus leaves the window while SPACE is held.
+  const handleBlur = (): void => {
+    // Clear every latch so a key held across focus loss is not stuck on return.
     spaceDown = false;
+    restartDown = false;
+    muteDown = false;
+    quitDown = false;
   };
 
-  const handleMouseDown = (event: MouseEvent): void => {
+  const handleMouseDown = (event: MouseEventLike): void => {
     if (disposed) {
       return;
     }
     if (event.button !== 0) {
+      // Ignore middle, right, and auxiliary buttons entirely.
       return;
     }
     event.preventDefault();
-    leftClickCount += 1;
-    const payload: SpikeInputEvent = {
-      kind: 'left-click',
-      count: leftClickCount,
-      timestampMs: event.timeStamp,
-    };
-    options.logger.info({
-      event: 'spike-input-observed',
-      kind: 'left-click',
-      count: leftClickCount,
-    });
-    options.onInput(payload);
+    const command = resolvePrimaryActionCommand();
+    options.logger.debug({ event: 'input-command', source: 'left-click', command });
+    options.onCommand(command);
   };
 
   options.windowTarget.addEventListener('keydown', handleKeyDown);
   options.windowTarget.addEventListener('keyup', handleKeyUp);
-  options.windowTarget.addEventListener('blur', handleWindowBlur);
+  options.windowTarget.addEventListener('blur', handleBlur);
   options.canvasTarget.addEventListener('mousedown', handleMouseDown);
 
   const dispose = (): void => {
@@ -134,16 +217,12 @@ export function createSpikeInput(options: SpikeInputOptions): SpikeInputHandle {
       return;
     }
     disposed = true;
+    handleBlur();
     options.windowTarget.removeEventListener('keydown', handleKeyDown);
     options.windowTarget.removeEventListener('keyup', handleKeyUp);
-    options.windowTarget.removeEventListener('blur', handleWindowBlur);
+    options.windowTarget.removeEventListener('blur', handleBlur);
     options.canvasTarget.removeEventListener('mousedown', handleMouseDown);
   };
 
-  const getCounts = (): { space: number; leftClick: number } => ({
-    space: spaceCount,
-    leftClick: leftClickCount,
-  });
-
-  return { dispose, getCounts };
+  return { dispose };
 }
