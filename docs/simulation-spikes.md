@@ -103,6 +103,46 @@ Outcomes verified by `tests/perfectCombo.test.ts`:
 
 Outcomes verified by `tests/cameraIndependence.test.ts`.
 
-## 7. Reserved for Task 4 (Wave 3)
+## 7. Spike 5 — Input Timing, Deterministic Rejection, and Eleven-Step Placement Ordering
 
-Task 4 (`src/simulation/fsm.ts`, `src/simulation/run.ts`, `src/simulation/index.ts`, and the remaining M1 suites) will append its orchestration spike outcomes here: input-timing and placement ordering, transient-lifecycle bounds, determinism/replay equality, and the public core barrel contract.
+`place(state, config, options?)` resolves an accepted placement against the active slab's position at the exact authoritative step when the command is consumed. The effective eleven-step order is: (1) sample the active slab position; (2) freeze it (`speed = 0`); (3) identify the top-of-tower support; (4) compute overlap/overhang and assert conservation; (5) classify miss/success/Perfect after non-miss; (6) create the new support or enter `GameOver`; (7) score once; (8) update combo/best/milestone; (9) emit cosmetic descriptors; (10) derive difficulty; (11) spawn exactly one next slab on success and none on miss.
+
+`canAcceptPlacement(state, options?)` gates commands deterministically with strict precedence `wrong-state` > `in-flight` > `no-active-slab` > `duplicate`. The optional `PlacementGateOptions` (`{ expectedStep?, inFlight? }`) enables stale-step (`expectedStep !== state.step`) and in-flight (`inFlight: true`) rejection without altering `RunState`; same-step duplicates (`placementSteps[last] === state.step`) and pre-scored active slabs are rejected as `'duplicate'`. Rejected commands return `{ kind: 'noop', reason }` with no score, spawn, or tower mutation.
+
+Outcomes verified by `tests/placementOrdering.test.ts`:
+
+- Authoritative-step sampling: seed `424242`, 50 fixed steps -> `centerX = 337.5`; placement resolves `kind: 'success'`, `survivingWidth = 240`, `survivingCenterX = 337.5`, `score = 1`, `tower.length = 2`, `placementSteps = [50]`, next active slab `level = 2`, `direction = -1`, `speed = 4.7`, `difficulty = { level: 1, speedPxPerStep: 4.35, parallaxIntensity: 0.05, materialTier: 0 }`.
+- Perfect streak: three aligned placements at steps `[55, 106, 153]` preserve the support width (`300`), emit zero overhangs, and fire the combo-3 milestone only on the third (`milestones = [false, false, true]`, `combo = 3`, `bestCombo = 3`, `score = 3`).
+- Left overhang descriptor at step 48: `centerX = 328.8`, `survivingWidth = 238.8`, `leftOverhang = 1.2`, one `'left'` descriptor with `leftX = 208.8`, `rightX = 210`, `createdAtMs = 800.0016`, `lifetimeMs = 900`; no descriptor key ever enters a tower slab.
+- Duplicate same-step placement: second `place()` returns `{ kind: 'noop', reason: 'duplicate' }` with `state` unchanged (`score = 1`, `tower.length = 2`, `activeSlab.id = 2`, `placementSteps = [50]`, `overhangs = []`).
+- Stale `expectedStep: 50` at `step = 55` and `inFlight: true` both return no-ops with zero mutation; `Title`/`GameOver` return `'wrong-state'`, missing active slab returns `'no-active-slab'`, pre-scored slab returns `'duplicate'`.
+- Complete miss (narrow-base config): left miss at `centerX = 120` and right miss at `centerX = 600` both enter `GameOver` immediately with `activeSlab = null`, `tower.length = 1`, `score = 0`, and one matching-side overhang descriptor.
+- Cosmetic isolation: five ordinary sliced placements produce deep-equal authoritative state whether overhangs are accumulated/pruned or discarded.
+- Typed errors: invalid config/seed/counters/empty tower/non-finite `expectedStep` throw `InvalidConfigError`, `InvalidNumericStateError`, or `GeometryInvariantError`.
+
+## 8. Spike 6 — Bounded Cosmetic Overhang Transients and Expiry
+
+`CosmeticOverhang` descriptors are externalized from `RunState` and managed through pure pool helpers in `run.ts`: `createCosmeticOverhangs`, `appendCosmeticOverhangs`, `pruneExpiredOverhangs`, and `clearCosmeticOverhangs`. They carry no support or collision interface and can never enter `RunState.tower` or affect score or geometry. Timestamps are simulation-time only (`createdAtMs = stepIndex * simTimestepMs`); no wall clock is read.
+
+- FIFO cap: `appendCosmeticOverhangs` enforces `MAX_TRANSIENT_OBJECTS = 32`, evicting the oldest descriptors first. Appending 50 descriptors retains the newest 32 (`pool[0].createdAtMs = 18 * SIM_TIMESTEP_MS`, `pool[31].createdAtMs = 49 * SIM_TIMESTEP_MS`); bulk append produces the same retained window.
+- Expiry: `pruneExpiredOverhangs` retains descriptors while `nowMs - createdAtMs < lifetimeMs`. A descriptor created at step 10 (`166.667 ms`) is retained at step 63 (`883.3351 ms < 900 ms`) and expired at step 64 (`900.0018 ms >= 900 ms`), i.e. `OVERHANG_LIFETIME_MS = 900 ms` is 54 fixed steps at `16.6667 ms`.
+- Emission: a wider mover over a narrower support emits both `'left'` and `'right'` descriptors with exact sliced bounds; a Perfect placement emits none; a complete miss emits one descriptor on the miss side.
+- Isolation: tracking, capping, and pruning overhangs alongside the same placement schedule yields a `RunSummary` deep-equal to the untracked `simulate()` run, and the pool stays `<= 32`.
+- Restart: `clearCosmeticOverhangs()` returns an empty pool; `tests/fsmRestart.test.ts` confirms transients reset to length 0 on every restart cycle.
+
+## 9. Spike 7 — Deterministic Replay Equality and FSM Lifecycle
+
+`simulate(seed, placementSteps, config)` composes `startRun(createRun(seed, config), config)` and advances to each target step before placing with `expectedStep` gating. `initialDirectionForLevel(seed, level)` derives direction from `(|seed| + level) mod 2` (odd -> `1`, even -> `-1`), so even seeds spawn level 1 moving right and alternate each level; odd seeds start moving left.
+
+- Replay equality: seed `424242` with `placementSteps = [30, 80, 121, 171, 207, 247, 248]` yields two deep-equal `RunSummary` values: `finalScore = 6`, `bestCombo = 3`, `deathStep = 248`, `comboSequence = [0, 0, 1, 2, 3, 0, 0]`, `supportWidths = [300, 160.5, 85.75, 85.75, 85.75, 85.75, 57.375]`, `supportCenters = [360, 290.25, 327.625, 327.625, 327.625, 327.625, 341.8125]`, `configVersion = '1.0.0'`.
+- Non-miss run `[30, 80, 121]` reports `deathStep = null`, `finalScore = 3`, `bestCombo = 1`, `comboSequence = [0, 0, 1]`.
+- Noisy schedule `[30, 30, 80, 40, 121, 171, 207, 247, 248, 300]` (duplicate, stale, and trailing-after-GameOver steps) produces a summary deep-equal to the clean schedule and to itself.
+- FSM: `canTransition` allows only `Title -> Playing`, `Playing -> GameOver`, `Playing -> Playing`, and `GameOver -> Playing`; `transitionForCommand` accepts `quit`/`toggleMute` in every state (`quit` sets `quitRequested: true`), `start` only on `Title`, `place` only on `Playing`, and `restart` on `Playing`/`GameOver`.
+- Lifecycle: `Title` and `GameOver` are frozen for `step()`; `restart` is a no-op on `Title`; `startRun` spawns exactly one level-1 slab and is a no-op on `Playing`; `restart` from `GameOver` returns a clean `Playing` state.
+- Restart stability: ten cycles of two ordinary slices + three Perfect placements (milestone 3) followed by a complete miss (even cycles) or mid-Playing restart (odd cycles) always reset `score`, `combo`, `bestCombo`, `level`, `step`, `placementSteps`, tower (base only), active slab (level 1, `SLAB_WIDTH_PX`), difficulty, and transients to an identical baseline state with no drift.
+
+## 10. Spike 8 — Public Core Barrel Contract and Import-Graph Isolation Guard
+
+`src/simulation/index.ts` is the single headless entry point, re-exporting the complete pure simulation surface with explicit named re-exports (so `GeometryInvariantError` resolves to the single class declared in `constants.ts` without star-export ambiguity): all domain types, constants, `DEFAULT_SIM_CONFIG`, typed errors, validators, slab/geometry/perfect/difficulty/score/camera primitives, FSM functions and types, and run orchestration functions and `PlaceOutcome`. `tests/determinism.test.ts` imports exclusively from this barrel, verifying the public contract.
+
+The one-way dependency rule (ADR-002) is enforced statically by `tests/importGraph.test.ts`, which reads every `.ts` file under `src/simulation/` (read-only), strips comments, extracts static/dynamic/CommonJS module specifiers, and scans non-string code for forbidden globals. It asserts that all eleven M1 files exist, that every import specifier is an intra-simulation relative `./` path resolving to an existing file, and that no forbidden adapter/device/global reference appears (`electron`, `node:*`, `../render/*`, `../input/*`, `../audio/*`, `../demo/*`, `../persistence/*`, `../logging`, `pino`, `loglevel`; `window`, `document`, `HTMLCanvasElement`, `CanvasRenderingContext2D`, `AudioContext`, `webkitAudioContext`, `requestAnimationFrame`, `setTimeout`, `setInterval`, `performance`, `Date.now`, `Math.random`, `process`). Scanner self-tests confirm each forbidden category is rejected and a clean intra-simulation import is accepted.
