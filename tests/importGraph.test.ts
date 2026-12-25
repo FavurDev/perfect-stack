@@ -319,3 +319,138 @@ describe('import-graph scanner self-test', () => {
     expect(result.specifiers).toEqual(['./constants']);
   });
 });
+
+const PERSISTENCE_DIR = resolve(process.cwd(), 'src', 'persistence');
+
+const EXPECTED_M2_PERSISTENCE_FILES: readonly string[] = ['bestScore.ts', 'replay.ts'];
+
+const ALLOWED_PERSISTENCE_BUILTINS: ReadonlySet<string> = new Set([
+  'node:fs',
+  'node:path',
+  'node:crypto',
+]);
+
+const ALLOWED_SIMULATION_BARREL_SPECIFIERS: ReadonlySet<string> = new Set([
+  '../simulation',
+  '../simulation/index',
+]);
+
+/**
+ * Scan one persistence source string for forbidden imports and globals.
+ * Allows `./` intra-persistence imports, the declared Node builtins, and the
+ * simulation barrel; flags every other specifier and every forbidden global.
+ */
+function scanPersistenceSource(source: string): ScanResult {
+  const withoutComments = stripComments(source);
+  const specifiers = extractSpecifiers(withoutComments);
+  const violations: string[] = [];
+  for (const specifier of specifiers) {
+    const allowed =
+      specifier.startsWith('./') ||
+      ALLOWED_PERSISTENCE_BUILTINS.has(specifier) ||
+      ALLOWED_SIMULATION_BARREL_SPECIFIERS.has(specifier);
+    if (!allowed) {
+      violations.push(`forbidden import specifier: ${specifier}`);
+    }
+  }
+  for (const global of findForbiddenGlobals(withoutComments)) {
+    violations.push(`forbidden global: ${global}`);
+  }
+  return { specifiers, violations };
+}
+
+describe('persistence import-graph guard', () => {
+  it('contains only intra-persistence, allowed-builtin, or simulation-barrel imports and zero forbidden references', () => {
+    // Arrange — the persistence tree must exist before enumeration
+    expect(existsSync(PERSISTENCE_DIR)).toBe(true);
+    const files = listSimulationFiles(PERSISTENCE_DIR);
+    const fileNames = files.map((file) => relative(PERSISTENCE_DIR, file).replace(/\\/g, '/'));
+
+    // Assert — both M2 persistence files exist
+    const missing = EXPECTED_M2_PERSISTENCE_FILES.filter(
+      (expected) => !fileNames.includes(expected),
+    );
+    expect(missing).toEqual([]);
+
+    // Act / Assert — scan every file for forbidden imports, globals, and unresolved paths
+    const allViolations: string[] = [];
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8');
+      const result = scanPersistenceSource(source);
+      const relativePath = relative(PERSISTENCE_DIR, file).replace(/\\/g, '/');
+      for (const violation of result.violations) {
+        allViolations.push(`${relativePath}: ${violation}`);
+      }
+      for (const specifier of result.specifiers) {
+        if (specifier.startsWith('./')) {
+          const resolved = resolve(dirname(file), `${specifier}.ts`);
+          const insidePersistence = !relative(PERSISTENCE_DIR, resolved).startsWith('..');
+          if (!insidePersistence || !existsSync(resolved)) {
+            allViolations.push(
+              `${relativePath}: unresolved intra-persistence import: ${specifier}`,
+            );
+          }
+        }
+      }
+    }
+    expect(allViolations).toEqual([]);
+  });
+});
+
+describe('persistence import-graph scanner self-test', () => {
+  it('rejects every forbidden persistence import category', () => {
+    // Arrange
+    const forbiddenSpecifiers = [
+      'electron',
+      '../render/canvas',
+      '../input/input',
+      '../audio/sfx',
+      '../demo/demoController',
+      '../main',
+      '../preload',
+      '../renderer',
+      '../logging',
+      'pino',
+      'loglevel',
+      '../simulation/run',
+    ];
+
+    // Act / Assert
+    for (const specifier of forbiddenSpecifiers) {
+      const source = `import { thing } from '${specifier}';\nexport const value = thing;\n`;
+      const result = scanPersistenceSource(source);
+      expect(result.violations.some((violation) => violation.includes(specifier))).toBe(true);
+    }
+  });
+
+  it('rejects every forbidden global reference in persistence sources', () => {
+    // Arrange
+    const forbiddenGlobals = ['window', 'document', 'process', 'Date.now', 'Math.random'];
+
+    // Act / Assert
+    for (const global of forbiddenGlobals) {
+      const source = `export function use() { return ${global}; }\n`;
+      const result = scanPersistenceSource(source);
+      expect(result.violations.some((violation) => violation.includes(global))).toBe(true);
+    }
+  });
+
+  it('accepts allowed builtins, the simulation barrel, and intra-persistence imports', () => {
+    // Arrange
+    const source = [
+      "import { readFileSync } from 'node:fs';",
+      "import { join } from 'node:path';",
+      "import { randomUUID } from 'node:crypto';",
+      "import { CONFIG_VERSION } from '../simulation';",
+      "import { isValidPersistedData } from './bestScore';",
+      'export const value = [readFileSync, join, randomUUID, CONFIG_VERSION, isValidPersistedData];',
+      '',
+    ].join('\n');
+
+    // Act
+    const result = scanPersistenceSource(source);
+
+    // Assert
+    expect(result.violations).toEqual([]);
+  });
+});

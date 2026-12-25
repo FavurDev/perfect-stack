@@ -21,6 +21,7 @@ import {
   InvalidNumericStateError,
   MAX_TRANSIENT_OBJECTS,
   OVERHANG_LIFETIME_MS,
+  PERFECT_TOLERANCE_PX,
   place,
   pruneExpiredOverhangs,
   SIM_TIMESTEP_MS,
@@ -28,7 +29,14 @@ import {
   startRun,
   step,
 } from '../src/simulation';
-import type { CosmeticOverhang, RunState, RunSummary, SimConfig, Slab } from '../src/simulation';
+import type {
+  CosmeticOverhang,
+  ReplayRecord,
+  RunState,
+  RunSummary,
+  SimConfig,
+  Slab,
+} from '../src/simulation';
 
 const SEED = 424242;
 const CLEAN_MISS_STEPS: readonly number[] = [30, 80, 121, 171, 207, 247, 248];
@@ -447,5 +455,374 @@ describe('bounded cosmetic overhang pool', () => {
     expect(tracked.summary).toEqual(authoritative);
     expect(tracked.overhangs.length).toBeLessThanOrEqual(MAX_TRANSIENT_OBJECTS);
     expect(pruneExpiredOverhangs(tracked.overhangs, 1000, DEFAULT_SIM_CONFIG)).toEqual([]);
+  });
+});
+
+/** Maximum number of fixed steps any bounded search helper may advance. */
+const STEP_BUDGET = 2000;
+
+/**
+ * Structural contract of the persistence replay module under test.
+ *
+ * Declared locally so the Sprint 1 tests in this file keep loading while the
+ * persistence module is still absent (TDD red phase): the module is resolved
+ * through a non-literal specifier inside each new test instead of a static import.
+ */
+interface ReplayModule {
+  serializeRun: (state: RunState, config?: SimConfig) => ReplayRecord;
+  serializeReplayRecord: (record: ReplayRecord) => string;
+  deserializeRun: (json: string, expectedConfigVersion?: string) => ReplayRecord | null;
+  replay: (record: ReplayRecord, config?: SimConfig) => RunSummary;
+  matchesReplayRecord: (record: ReplayRecord, summary: RunSummary) => boolean;
+}
+
+/**
+ * Load the persistence replay module at test time.
+ *
+ * The import is dynamic (not a static top-level import) so the Sprint 1 tests in
+ * this file keep loading while the persistence module is still absent.
+ */
+async function loadReplayModule(): Promise<ReplayModule> {
+  // The `.js` extension satisfies NodeNext resolution; Vite maps it to the `.ts` source.
+  const loaded: unknown = await import('../src/persistence/replay.js');
+  return loaded as ReplayModule;
+}
+
+/** Return the top slab of a tower, failing loudly when the tower is empty. */
+function topSlabOf(state: RunState): Slab {
+  const top = state.tower[state.tower.length - 1];
+  if (top === undefined) {
+    throw new Error('Expected the tower to contain at least one slab');
+  }
+  return top;
+}
+
+/** Return the active slab, failing loudly when none is present. */
+function activeSlabOf(state: RunState): Slab {
+  if (state.activeSlab === null) {
+    throw new Error('Expected an active moving slab');
+  }
+  return state.activeSlab;
+}
+
+/** Narrow a nullable deserialized record, failing loudly when it is null. */
+function requireRecord<T>(record: T | null): T {
+  if (record === null) {
+    throw new Error('Expected a deserialized replay record');
+  }
+  return record;
+}
+
+/** Advance a run by at least one fixed step until the active slab satisfies the predicate. */
+function advanceUntil(
+  state: RunState,
+  config: SimConfig,
+  predicate: (current: RunState) => boolean,
+): RunState {
+  let current = step(state, config);
+  for (let steps = 1; steps <= STEP_BUDGET; steps += 1) {
+    if (predicate(current)) {
+      return current;
+    }
+    current = step(current, config);
+  }
+  throw new Error(`advanceUntil exceeded its ${String(STEP_BUDGET)}-step budget`);
+}
+
+/** Predicate for an ordinary sliced placement: off-center, overlapping, with overhang. */
+function isOrdinarySlice(state: RunState): boolean {
+  const active = activeSlabOf(state);
+  const support = topSlabOf(state);
+  const offset = Math.abs(active.centerX - support.centerX);
+  const overlap = computeOverlap(support, active);
+  const maxOffset = active.level === 1 ? 40 : 12;
+  return (
+    offset > PERFECT_TOLERANCE_PX &&
+    offset <= maxOffset &&
+    overlap.overlapWidth > 0 &&
+    overlap.overhangWidth > 0
+  );
+}
+
+/** Predicate for a Perfect placement: overlapping and within the inclusive tolerance. */
+function isPerfectAlignment(state: RunState): boolean {
+  const active = activeSlabOf(state);
+  const support = topSlabOf(state);
+  const offset = Math.abs(active.centerX - support.centerX);
+  return offset <= PERFECT_TOLERANCE_PX && computeOverlap(support, active).overlapWidth > 0;
+}
+
+/** Drive a clean run through a placement schedule, returning the final state. */
+function driveRun(seed: number, placementSteps: readonly number[], config: SimConfig): RunState {
+  let current: RunState = startRun(createRun(seed, config), config);
+  for (const targetStep of placementSteps) {
+    if (current.state === 'GameOver') {
+      break;
+    }
+    while (current.step < targetStep) {
+      current = step(current, config);
+    }
+    const outcome = place(current, config, { expectedStep: targetStep });
+    current = outcome.state;
+  }
+  return current;
+}
+
+describe('replay record serialization and public-API replay', () => {
+  it('serializeRun, deserializeRun, and replay reproduce every observable for a GameOver run', async () => {
+    // Arrange
+    const { serializeRun, serializeReplayRecord, deserializeRun, replay, matchesReplayRecord } =
+      await loadReplayModule();
+    const state = driveRun(SEED, CLEAN_MISS_STEPS, DEFAULT_SIM_CONFIG);
+
+    // Act
+    const record = serializeRun(state, DEFAULT_SIM_CONFIG);
+    const json = serializeReplayRecord(record);
+    const restored = requireRecord(deserializeRun(json));
+    const summary = replay(restored, DEFAULT_SIM_CONFIG);
+
+    // Assert
+    expect(restored).toEqual(record);
+    expect(record.deathStep).toBe(248);
+    expect(matchesReplayRecord(record, summary)).toBe(true);
+    expect(summary).toEqual(simulate(SEED, CLEAN_MISS_STEPS, DEFAULT_SIM_CONFIG));
+  });
+
+  it('serializeRun handles a non-miss in-progress run and a GameOver state with empty placementSteps', async () => {
+    // Arrange
+    const { serializeRun, deserializeRun, replay, matchesReplayRecord } = await loadReplayModule();
+    const inProgress = driveRun(SEED, CLEAN_NON_MISS_STEPS, DEFAULT_SIM_CONFIG);
+    const emptyGameOver: RunState = {
+      ...createRun(SEED, DEFAULT_SIM_CONFIG),
+      state: 'GameOver',
+      step: 15,
+      placementSteps: [],
+    };
+
+    // Act
+    const inProgressRecord = serializeRun(inProgress, DEFAULT_SIM_CONFIG);
+    const emptyRecord = serializeRun(emptyGameOver, DEFAULT_SIM_CONFIG);
+    const restored = requireRecord(deserializeRun(JSON.stringify(inProgressRecord)));
+    const summary = replay(restored, DEFAULT_SIM_CONFIG);
+    const mismatched = matchesReplayRecord(
+      { ...inProgressRecord, finalScore: inProgressRecord.finalScore + 1 },
+      summary,
+    );
+
+    // Assert
+    expect(inProgressRecord.deathStep).toBeNull();
+    expect(emptyRecord.deathStep).toBe(15);
+    expect(mismatched).toBe(false);
+  });
+
+  it('reproduces the Appendix B worked determinism example shape', async () => {
+    // Arrange
+    const { serializeRun, serializeReplayRecord, deserializeRun, replay } =
+      await loadReplayModule();
+    const state = driveRun(SEED, CLEAN_MISS_STEPS, DEFAULT_SIM_CONFIG);
+    const json = serializeReplayRecord(serializeRun(state, DEFAULT_SIM_CONFIG));
+
+    // Act
+    const first = replay(requireRecord(deserializeRun(json)), DEFAULT_SIM_CONFIG);
+    const second = replay(requireRecord(deserializeRun(json)), DEFAULT_SIM_CONFIG);
+
+    // Assert
+    expect(first).toEqual(second);
+    expect(first.seed).toBe(SEED);
+    expect(first.finalScore).toBe(6);
+    expect(first.bestCombo).toBe(3);
+    expect(first.deathStep).toBe(248);
+    expect(first.supportWidths).toHaveLength(7);
+    expect(first.supportCenters).toHaveLength(7);
+    expect(first.comboSequence).toEqual([0, 0, 1, 2, 3, 0, 0]);
+    expect(first.configVersion).toBe(CONFIG_VERSION);
+  });
+
+  it('seed parity changes spawn direction without changing fundamental overlap geometry', () => {
+    // Arrange
+    const support: Slab = {
+      id: 0,
+      level: 0,
+      centerX: 360,
+      width: 300,
+      height: 48,
+      role: 'base',
+      direction: 1,
+      speed: 0,
+      scored: false,
+    };
+    const moving: Slab = {
+      id: 1,
+      level: 1,
+      centerX: 320,
+      width: 240,
+      height: 48,
+      role: 'moving',
+      direction: 1,
+      speed: 0,
+      scored: false,
+    };
+
+    // Act
+    const evenDirection = initialDirectionForLevel(424242, 1);
+    const oddDirection = initialDirectionForLevel(424243, 1);
+    const overlap = computeOverlap(support, moving);
+
+    // Assert
+    expect(evenDirection).toBe(1);
+    expect(oddDirection).toBe(-1);
+    expect(overlap.overlapWidth).toBeCloseTo(230, 6);
+    expect(overlap.survivingCenterX).toBeCloseTo(325, 6);
+    expect(overlap.leftOverhang).toBeCloseTo(10, 6);
+    expect(overlap.rightOverhang).toBeCloseTo(0, 6);
+  });
+
+  it('long run maintains a single active slab, MAX_TRANSIENT_OBJECTS bound, and OVERHANG_LIFETIME_MS expiry', () => {
+    // Arrange — deterministic config keeps Perfect alignment reachable at high levels
+    const config: SimConfig = { ...DEFAULT_SIM_CONFIG, maxSlabSpeedPxPerStep: 4 };
+    let state: RunState = startRun(createRun(SEED, config), config);
+    let overhangs: readonly CosmeticOverhang[] = [];
+    const placements = 40;
+
+    // Act / Assert
+    for (let index = 0; index < placements; index += 1) {
+      for (let wait = 0; wait < 26; wait += 1) {
+        state = step(state, config);
+      }
+      const wantOrdinary = index % 4 === 0;
+      state = advanceUntil(state, config, wantOrdinary ? isOrdinarySlice : isPerfectAlignment);
+      const outcome = place(state, config, { expectedStep: state.step });
+      state = outcome.state;
+      overhangs = appendCosmeticOverhangs(overhangs, outcome.overhangs, config);
+      overhangs = pruneExpiredOverhangs(overhangs, state.step, config);
+
+      expect(state.activeSlab).not.toBeNull();
+      expect(state.tower).toHaveLength(index + 2);
+      expect(overhangs.length).toBeLessThanOrEqual(MAX_TRANSIENT_OBJECTS);
+    }
+
+    // Assert — advanced past 1000 steps and the pool expires after OVERHANG_LIFETIME_MS
+    expect(state.step).toBeGreaterThan(1000);
+    expect(pruneExpiredOverhangs(overhangs, state.step + 60, config)).toEqual([]);
+  });
+
+  it('deserializeRun returns null for empty, malformed, invalid-field, and version-incompatible records', async () => {
+    // Arrange
+    const { deserializeRun } = await loadReplayModule();
+    const invalidInputs: readonly string[] = [
+      '',
+      '{bad',
+      'null',
+      '[]',
+      JSON.stringify({
+        seed: 1.5,
+        placementSteps: [],
+        finalScore: 0,
+        bestCombo: 0,
+        deathStep: null,
+        configVersion: CONFIG_VERSION,
+      }),
+      JSON.stringify({
+        seed: 1,
+        placementSteps: 'nope',
+        finalScore: 0,
+        bestCombo: 0,
+        deathStep: null,
+        configVersion: CONFIG_VERSION,
+      }),
+      JSON.stringify({
+        seed: 1,
+        placementSteps: [-1],
+        finalScore: 0,
+        bestCombo: 0,
+        deathStep: null,
+        configVersion: CONFIG_VERSION,
+      }),
+      JSON.stringify({
+        seed: 1,
+        placementSteps: [2.5],
+        finalScore: 0,
+        bestCombo: 0,
+        deathStep: null,
+        configVersion: CONFIG_VERSION,
+      }),
+      JSON.stringify({
+        seed: 1,
+        placementSteps: [],
+        finalScore: -1,
+        bestCombo: 0,
+        deathStep: null,
+        configVersion: CONFIG_VERSION,
+      }),
+      JSON.stringify({
+        seed: 1,
+        placementSteps: [],
+        finalScore: 0,
+        bestCombo: 1.5,
+        deathStep: null,
+        configVersion: CONFIG_VERSION,
+      }),
+      JSON.stringify({
+        seed: 1,
+        placementSteps: [],
+        finalScore: 0,
+        bestCombo: 0,
+        deathStep: -1,
+        configVersion: CONFIG_VERSION,
+      }),
+      JSON.stringify({
+        seed: 1,
+        placementSteps: [],
+        finalScore: 0,
+        bestCombo: 0,
+        deathStep: null,
+        configVersion: '',
+      }),
+      JSON.stringify({
+        seed: 1,
+        placementSteps: [],
+        finalScore: 0,
+        bestCombo: 0,
+        deathStep: null,
+        configVersion: '9.9.9',
+      }),
+    ];
+
+    // Act / Assert
+    for (const input of invalidInputs) {
+      expect(deserializeRun(input)).toBeNull();
+    }
+  });
+
+  it('replay throws InvalidConfigError for an incompatible or invalid ReplayRecord', async () => {
+    // Arrange
+    const { replay } = await loadReplayModule();
+    const badRecord = {
+      seed: SEED,
+      placementSteps: CLEAN_MISS_STEPS,
+      finalScore: 6,
+      bestCombo: 3,
+      deathStep: 248,
+      configVersion: '9.9.9',
+    };
+
+    // Act / Assert
+    expect(() => replay(badRecord, DEFAULT_SIM_CONFIG)).toThrow(InvalidConfigError);
+  });
+
+  it('serializeRun and replay default to DEFAULT_SIM_CONFIG when no config is supplied', async () => {
+    // Arrange
+    const { serializeRun, replay } = await loadReplayModule();
+    const state = driveRun(SEED, CLEAN_MISS_STEPS, DEFAULT_SIM_CONFIG);
+
+    // Act
+    const defaultRecord = serializeRun(state);
+    const explicitRecord = serializeRun(state, DEFAULT_SIM_CONFIG);
+    const defaultSummary = replay(defaultRecord);
+    const explicitSummary = replay(explicitRecord, DEFAULT_SIM_CONFIG);
+
+    // Assert
+    expect(defaultRecord).toEqual(explicitRecord);
+    expect(defaultSummary).toEqual(explicitSummary);
   });
 });
