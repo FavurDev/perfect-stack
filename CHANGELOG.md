@@ -55,3 +55,69 @@ launchable Windows portable package.
 
 - 141/141 tests passing, 100% aggregate coverage over `src/simulation/**`; build, typecheck, lint and
   format checks exit 0.
+
+### Sprint 2 — Persistence, Replay, and First Light (2026-12-25)
+
+Milestone M2: safe versioned best-score/best-combo persistence, public-simulation replay and a
+headless mini-run, normal validated commands with a fixed-step clock and basic authoritative
+rendering, and a real-application first-light capture with preserved earlier proof.
+
+#### Added
+
+- Versioned atomic bests persistence (`src/persistence/bestScore.ts`) and validated replay
+  (`src/persistence/replay.ts`): missing, empty, corrupt, incompatible or unreadable records load
+  safe zero defaults without throwing; both bests save through a same-directory temp-and-rename
+  replacement, and a failed write returns `false` with temp data cleaned up; a demo-context save
+  never touches the normal-player file (commit `6263027`).
+- Core acceptance suites: `tests/persistence.test.ts`, `tests/determinism.test.ts`,
+  `tests/miniRun.test.ts` (Title → ordinary → Perfect/combo → miss/Game Over → single bests update
+  → replay match → clean restart) and `tests/importGraph.test.ts` (forbidden-import scan over
+  `src/simulation/**` and `src/persistence/**`) (commit `6263027`).
+- One validated `GameCommand` dispatcher shared by normal and synthetic demo clients, a physical
+  input adapter (`src/input/input.ts`) mapping SPACE, left-click, R, M and Escape to their
+  documented events, a bounded fixed-step Canvas clock and basic authoritative slab/tower/placement
+  rendering (`src/render/canvas.ts`, `src/renderer.ts`), with `tests/commandDispatch.test.ts`,
+  `tests/clock.test.ts` and `tests/input.test.ts` (commit `b9a4a23`).
+- Per-user persistence wired into the Electron shell (`src/main.ts`, `src/preload.ts`): a fresh
+  launch displays persisted best score and best combo, and corrupt or unwritable storage still
+  starts the exact titled window and accepts play; `tests/persistenceIntegration.test.ts` covers
+  the write-then-relaunch path headlessly (commits `224c0ad`, `30e62b2`, `24350f9`).
+- First-light proof: live runs in the real `Favur - Perfect Stack` 720×960 non-resizable window
+  (real SPACE and left-click placements, fresh-load bests, corrupt-storage play),
+  `visual-proof/02-first-light.png` with a complete manifest row and supplementary captures in
+  `visual-proof/README.md`, and `visual-proof/01-gui-window-spike.png` retained intact
+  (commits `224c0ad`, `30e62b2`, `24350f9`).
+
+#### Changed
+
+- `README.md` now records the three performed live verification runs and the actual launch command,
+  resolving TD-006 (commit `224c0ad`).
+- Prettier-only reflow of `src/render/canvas.ts`, `tests/clock.test.ts` and
+  `tests/commandDispatch.test.ts` so `format:check` exits 0 (commit `24350f9`).
+
+#### Fixed
+
+- `format:check` failed on three Task 2 files (`src/render/canvas.ts`, `tests/clock.test.ts`,
+  `tests/commandDispatch.test.ts`); the formatting gate is green again (commit `24350f9`).
+
+#### Known limitations
+
+- Fresh-load bests were observed from a pre-seeded `bests.json` because Run 1 hit the 600 s
+  visual-harness budget before Game Over; the write-then-relaunch path is covered headlessly by
+  `tests/persistenceIntegration.test.ts`.
+- Capture metadata for the Task 2/Task 3 captures is `capture_status: unverified`
+  (`source_receipt_unavailable` / `application_scope_unknown`) — a corroboration gap only.
+- Live Game Over → restart in the real window was not observed; carried to M3/M4 real-play
+  verification.
+- `src/simulation/index.ts` and `src/simulation/types.ts` report 0% coverage as type-only/re-export
+  modules (same accepted treatment as Sprint 1).
+- Open technical debt: TD-008 (replay-suite dynamic import), TD-009 (test suite length/helper
+  duplication), TD-010 (`src/renderer.ts` length and duplicated persistence constants across
+  main/preload/renderer).
+
+#### Verification
+
+- 205/205 tests passing across 15 files (`npm test`, vitest run, non-watch, Node environment);
+  100% statements, branches, functions and lines over exactly `src/simulation/**` and
+  `src/persistence/**`; `npm run build`, `npm run typecheck`, `npm run lint` and
+  `npm run format:check` exit 0.
