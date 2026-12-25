@@ -1,0 +1,29 @@
+appId: dev.favur.perfectstack
+productName: Perfect Stack
+copyright: Copyright © 2026 Favur
+directories:
+  output: release
+files:
+  - dist/**/*
+  - package.json
+  - '!**/*.map'
+extraResources:
+  - from: src/assets
+    to: assets
+    filter:
+      - '**/*'
+win:
+  target:
+    - target: portable
+      arch:
+        - x64
+    - target: nsis
+      arch:
+        - x64
+portable:
+  artifactName: PerfectStack-portable.exe
+nsis:
+  artifactName: PerfectStack-Setup-${version}.exe
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true

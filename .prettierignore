@@ -1,0 +1,9 @@
+node_modules/
+dist/
+release/
+coverage/
+visual-proof/
+package-lock.json
+sow.md
+spec.md
+*.tsbuildinfo
