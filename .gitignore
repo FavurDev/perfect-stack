@@ -1,0 +1,21 @@
+# Favur runtime directory - contains session state, logs, and telemetry
+.favur/
+
+# Node
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# electron-builder output
+release/
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
