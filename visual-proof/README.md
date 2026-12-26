@@ -49,26 +49,30 @@ size for `release/PerfectStack-portable.exe`, plus the packaged-artifact launch 
 
 ## Sprint 3 — M3 Aurora Slate Presentation Proof (Task 5)
 
-Captures 03–10 prove the finished Aurora Slate presentation in the real running window. Captures 03
-and 09 are retained predecessor captures from earlier real launches and were not overwritten;
-captures 04–08 and 10 are new captures from the Sprint 3 demo launch sequence. Every file is
-distinct and retained permanently.
+Captures 03–10 prove the finished Aurora Slate presentation in the real running window. Captures 04–08
+and 10 are new captures from the Sprint 3 demo launch sequence. Captures 03 and 09 were re-captured
+from the repaired build after the Sprint 3 Task 2 repair (prompt/key-hint separation, RF-246c184e1276fb46a0ae)
+so the proof reflects the fixed Title and Game Over layout; every file is distinct and retained.
 
 | Filename | Purpose | Application State | Input Sequence | Seed Relevance | Score / Combo | Status | Observation |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `03-title-aurora.png` | Title screen of the finished Aurora Slate presentation (wordmark `PERFECT STACK`, subtitle `ONE BUTTON. PURE PRECISION.`, start prompt `PRESS SPACE OR CLICK TO START`, layered aurora background, base slab). | Title; no gameplay HUD row is drawn on the Title screen (no score, `BEST`, combo, `DEMO` or `AUDIO` readout). | Retained predecessor capture from a real launch (untouched). | Seed `1` (renderer default). | No gameplay HUD on Title (score 0 / no combo). | Final (retained; never overwritten). | Retained predecessor capture. |
+| `03-title-aurora.png` | Title screen of the finished Aurora Slate presentation (wordmark `PERFECT STACK`, subtitle `ONE BUTTON. PURE PRECISION.`, start prompt `PRESS SPACE OR CLICK TO START`, secondary key hint `M Mute · Esc Quit` separated above the prompt, layered aurora background, base slab). | Title; no gameplay HUD row is drawn on the Title screen (no score, `BEST`, combo, `DEMO` or `AUDIO` readout). | Re-captured after the Task 2 repair from a real launch (`node tmp/launch-electron.cjs tmp/t2r-title-userdata`, window `win_000009`). | Seed `1` (renderer default). | No gameplay HUD on Title (score 0 / no combo). | Final (re-captured; retained). | `obs_000143` — prompt and key hint are clearly separated lines inside the bottom prompt band. |
 | `04-ordinary-placement.png` | Ordinary (non-Perfect) placement — settled tower of slabs with the active slab in motion above the support, readable active/support geometry and polished HUD. | Playing, `DEMO`, `BEST 0`, score 8, combo x2, `AUDIO ON`. | `--demo --demo-loop --demo-miss-at=14`; demo places via ordinary GameCommands. | Seed `1`. | 8 / x2. | Final (new; retained). | `obs_000102` (crop `obs_000138`). |
 | `05-left-slice.png` | Left-side slice — a left overhang piece detached and falling beside the tower, surviving support geometry and HUD readable. | Playing, `DEMO`, `BEST 0`, score 6, `AUDIO ON`; falling left overhang at the tower's left edge. | `--demo --demo-loop --demo-miss-at=14`; demo ordinary slice at level 5. | Seed `1`. | 6 / no combo. | Final (new; retained). | `obs_000114` (crop `obs_000137`). |
 | `06-right-slice-overhang.png` | Right-side slice with falling overhang — active slab overhanging to the right, detached overhang piece falling at the left, camera-tracked tower readable. | Playing, `DEMO`, `BEST 0`, score 12, `AUDIO ON`. | `--demo --demo-loop --demo-miss-at=14`; demo ordinary slice at level 11. | Seed `1`. | 12 / no combo. | Final (new; retained). | `obs_000130` (crop `obs_000139`). |
 | `07-perfect-combo.png` | Perfect placement with combo milestone — golden milestone burst ring and particles around the placed slab, combo badge in the HUD. | Playing, `DEMO`, `BEST 0`, score 11, combo x5, `AUDIO ON`. | `--demo --demo-loop --demo-miss-at=14`; demo Perfect streak. | Seed `1`. | 11 / x5. | Final (new; retained). | `obs_000105` (crop `obs_000141`). |
 | `08-tall-tower.png` | Tall tower at level 12+ — camera-tracked active/support geometry remains readable, tower stack fills the lower playfield, falling overhang visible. | Playing, `DEMO`, `BEST 0`, score 12, `AUDIO ON`. | `--demo --demo-loop --demo-miss-at=14`; demo reaches level 12 through normal commands. | Seed `1`. | 12 / no combo. | Final (new; retained). | `obs_000116` (crop `obs_000142`). |
-| `09-game-over-new-best.png` | Polished Game Over screen with the New Best badge. | GameOver, `SCORE 2`, `BEST 2 · BEST COMBO 0`, `NEW BEST` badge, `PRESS R TO RESTART`. | Retained predecessor capture from a real launch (untouched). | Seed `1`. | 2 / no combo. | Final (retained; never overwritten). | Retained predecessor capture. |
+| `09-game-over-new-best.png` | Polished Game Over screen with the New Best badge. | GameOver, `SCORE 2`, `BEST 2 · BEST COMBO 0`, `NEW BEST` badge, `PRESS R TO RESTART`, secondary key hint `M Mute · Esc Quit` separated above the prompt. | Re-captured after the Task 2 repair from a real launch (`node tmp/launch-electron.cjs tmp/t2r-gameover-userdata -- --demo --demo-miss-at=2 --no-demo-loop`, window `win_000010`). | Seed `1`. | 2 / no combo. | Final (re-captured; retained). | `obs_000144` — prompt and key hint are clearly separated lines inside the bottom prompt band. |
 | `10-restart.png` | Clean playable run after Game Over -> restart — score reset to 0, fresh base slab and active slab in motion, HUD reset. | Playing, `DEMO`, `BEST 0`, score 0, `AUDIO ON`. | `--demo --demo-loop --demo-miss-at=14`; demo restart after Game Over (loop). | Seed `1`. | 0 / no combo. | Final (new; retained). | `obs_000110` (crop `obs_000140`). |
 
 ### Capture notes and limitations
 
 - **Launch command:** `node tmp/launch-electron.cjs tmp/t5e-userdata -- --demo --demo-loop --demo-miss-at=14`
   (workspace-local Electron binary, isolated user-data directory, no-write persistence port).
+  Captures 03 and 09 were re-captured after the Task 2 repair with
+  `node tmp/launch-electron.cjs tmp/t2r-title-userdata` (Title) and
+  `node tmp/launch-electron.cjs tmp/t2r-gameover-userdata -- --demo --demo-miss-at=2 --no-demo-loop`
+  (Game Over with New Best).
 - **Window facts:** title `Favur - Perfect Stack`, client capture 1079x1440 physical pixels at 150%
   monitor scale, estimated 720x960 logical pixels, non-resizable.
 - **Capture metadata:** native capture receipts report `source_receipt_unavailable` /
@@ -78,5 +82,6 @@ distinct and retained permanently.
   capture. Audio asset validity is covered by `tests/assetAudio.test.ts`.
 - **Demo marker:** the HUD shows `DEMO` in the left band while Demo Mode is active (drawn by
   `src/render/hud.ts` when `demoActive` is true).
-- **Earlier captures preserved:** `03-title-aurora.png` (720,728 bytes) and
-  `09-game-over-new-best.png` (506,269 bytes) were not overwritten.
+- **Earlier captures preserved:** `01-gui-window-spike.png` and `02-first-light.png` were not
+  overwritten; `03-title-aurora.png` and `09-game-over-new-best.png` were re-captured after the
+  Task 2 repair (previous versions remain in git history).

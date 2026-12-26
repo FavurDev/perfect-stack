@@ -54,8 +54,16 @@ const PANEL_Y = 230;
 const NEW_BEST_WIDTH = 360;
 const NEW_BEST_HEIGHT = 96;
 
-/** Secondary key-hint baseline inside the Prompt Band. */
-const KEY_HINT_BASELINE_Y = 934;
+/**
+ * Secondary key-hint baseline inside the Prompt Band.
+ *
+ * The 14px hint is drawn with `textBaseline = 'middle'`, so its glyph box spans
+ * 903..917. The 20px primary prompt sits on the ADR-010 baseline (944) with a
+ * glyph box of 934..954. Placing the hint above the prompt keeps both boxes
+ * inside LAYOUT_BANDS.PROMPT_TOP_PX..PROMPT_BOTTOM_PX (880..960) with a 17px
+ * gap, so the two lines never overlap on the Title or Game Over screens.
+ */
+const KEY_HINT_BASELINE_Y = 910;
 
 /** Shared secondary key hint text. */
 const KEY_HINT_TEXT = 'M Mute  \u00b7  Esc Quit';

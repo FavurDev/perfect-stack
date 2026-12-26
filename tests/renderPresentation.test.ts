@@ -83,6 +83,9 @@ const RESOURCE_ROOT = 'fake://resources/assets/';
 /** Maximum number of fixed steps any bounded search helper may advance. */
 const STEP_BUDGET = 2000;
 
+/** Secondary key hint text shared by the Title and Game Over screens. */
+const KEY_HINT_TEXT = 'M Mute  \u00b7  Esc Quit';
+
 /** No-op structured logger so renderer diagnostics never touch the console. */
 const noopLogger: Logger = {
   debug: () => undefined,
@@ -102,6 +105,10 @@ interface DrawLogEntry {
   readonly height?: number;
   readonly alpha: number;
   readonly compositeOp: string;
+  /** CSS `font` shorthand active when the call was recorded (fillText only). */
+  readonly font?: string;
+  /** `textBaseline` active when the call was recorded (fillText only). */
+  readonly textBaseline?: string;
 }
 
 /**
@@ -181,6 +188,8 @@ class FakePresentationContext implements PresentationCanvas2DContextLike {
       y,
       alpha: this.globalAlpha,
       compositeOp: this.globalCompositeOperation,
+      font: this.font,
+      textBaseline: this.textBaseline,
     });
   }
 
@@ -345,6 +354,98 @@ function countSprite(log: readonly DrawLogEntry[], spriteId: string): number {
 /** Index of the first `drawImage` call for one sprite id, or `-1`. */
 function firstSpriteIndex(log: readonly DrawLogEntry[], spriteId: string): number {
   return log.findIndex((entry) => entry.op === 'drawImage' && entry.spriteId === spriteId);
+}
+
+/** Vertical extent of a text glyph box in logical pixels. */
+interface GlyphBox {
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/**
+ * Parse the pixel size from a CSS `font` shorthand produced by `fontSpec`.
+ *
+ * @param font CSS font shorthand such as `"700 20px 'Space Grotesk', sans-serif"`.
+ * @returns Font size in logical pixels.
+ * @throws Error When the shorthand contains no `<number>px` size token.
+ */
+function fontSizePxOf(font: string): number {
+  const match = /(\d+(?:\.\d+)?)px/.exec(font);
+  if (match === null || match[1] === undefined) {
+    throw new Error(`Expected a pixel font size in font shorthand '${font}'`);
+  }
+  return Number(match[1]);
+}
+
+/**
+ * Derive the vertical glyph box of a recorded `fillText` call from its baseline,
+ * font size, and `textBaseline` alignment.
+ *
+ * @param entry Recorded `fillText` draw-log entry.
+ * @returns Glyph box top and bottom in logical pixels.
+ * @throws Error When the entry is not a `fillText` call, lacks a recorded font
+ *   or baseline, or uses an unsupported `textBaseline`.
+ */
+function glyphBoxOf(entry: DrawLogEntry): GlyphBox {
+  if (entry.op !== 'fillText' || entry.font === undefined || entry.textBaseline === undefined) {
+    throw new Error('Expected a fillText entry with recorded font and textBaseline');
+  }
+  const size = fontSizePxOf(entry.font);
+  switch (entry.textBaseline) {
+    case 'middle':
+      return { top: entry.y - size / 2, bottom: entry.y + size / 2 };
+    case 'top':
+    case 'hanging':
+      return { top: entry.y, bottom: entry.y + size };
+    case 'bottom':
+    case 'alphabetic':
+    case 'ideographic':
+      return { top: entry.y - size, bottom: entry.y };
+    default:
+      throw new Error(`Unsupported textBaseline '${entry.textBaseline}'`);
+  }
+}
+
+/** Return the single `fillText` entry for one exact text string. */
+function singleTextEntry(log: readonly DrawLogEntry[], text: string): DrawLogEntry {
+  const matches = log.filter((entry) => entry.op === 'fillText' && entry.text === text);
+  expect(matches).toHaveLength(1);
+  const [entry] = matches;
+  if (entry === undefined) {
+    throw new Error(`Expected exactly one fillText entry for '${text}'`);
+  }
+  return entry;
+}
+
+/**
+ * Assert the primary prompt and secondary key hint on one screen both sit inside
+ * the Prompt Band and have non-overlapping vertical glyph boxes.
+ */
+function expectPromptAndKeyHintSeparated(
+  log: readonly DrawLogEntry[],
+  promptText: string,
+  keyHintText: string,
+): void {
+  const prompt = singleTextEntry(log, promptText);
+  const hint = singleTextEntry(log, keyHintText);
+
+  for (const entry of [prompt, hint]) {
+    expect(entry.y).toBeGreaterThanOrEqual(LAYOUT_BANDS.PROMPT_TOP_PX);
+    expect(entry.y).toBeLessThanOrEqual(LAYOUT_BANDS.PROMPT_BOTTOM_PX);
+  }
+
+  const promptBox = glyphBoxOf(prompt);
+  const hintBox = glyphBoxOf(hint);
+  for (const box of [promptBox, hintBox]) {
+    expect(box.top).toBeGreaterThanOrEqual(LAYOUT_BANDS.PROMPT_TOP_PX);
+    expect(box.bottom).toBeLessThanOrEqual(LAYOUT_BANDS.PROMPT_BOTTOM_PX);
+  }
+
+  const separated = promptBox.top >= hintBox.bottom || hintBox.top >= promptBox.bottom;
+  expect(
+    separated,
+    `prompt glyph box ${String(promptBox.top)}..${String(promptBox.bottom)} overlaps key-hint glyph box ${String(hintBox.top)}..${String(hintBox.bottom)}`,
+  ).toBe(true);
 }
 
 /** Assert a list of indices is strictly increasing. */
@@ -1223,6 +1324,56 @@ describe('Aurora Slate frame composition', () => {
     );
     const hudIndex = firstSpriteIndex(debugContext.drawLog, 'hud-frame');
     expect(debugIndex).toBeGreaterThan(hudIndex);
+  });
+
+  it('Title and Game Over prompts and key hints occupy non-overlapping glyph boxes inside the 880..960 prompt band', () => {
+    // Arrange: Title frame with a persisted best score
+    const titleAtlas = createFakeAtlas();
+    const titleContext = new FakePresentationContext(titleAtlas.idOf);
+    const titleRenderer = createAuroraRenderer({
+      canvas: createFakeCanvas(titleContext),
+      atlas: titleAtlas.atlas,
+      logger: noopLogger,
+    });
+    const titleSnapshot = snapshotOf(createRun(SEED, CONFIG), {
+      bests: { bestScore: 5, bestCombo: 2 },
+    });
+
+    // Act: Title frame
+    titleRenderer.render(titleSnapshot, 0);
+
+    // Assert: Title prompt and key hint are separated inside the prompt band
+    expectPromptAndKeyHintSeparated(
+      titleContext.drawLog,
+      'PRESS SPACE OR CLICK TO START',
+      KEY_HINT_TEXT,
+    );
+
+    // Arrange: Game Over frame with a new best
+    const gameOverState: RunState = {
+      ...playingState(),
+      state: 'GameOver',
+      activeSlab: null,
+      score: 9,
+      bestCombo: 4,
+    };
+    const gameOverAtlas = createFakeAtlas();
+    const gameOverContext = new FakePresentationContext(gameOverAtlas.idOf);
+    const gameOverRenderer = createAuroraRenderer({
+      canvas: createFakeCanvas(gameOverContext),
+      atlas: gameOverAtlas.atlas,
+      logger: noopLogger,
+    });
+    gameOverRenderer.onStateTransition('Playing', 'GameOver', true);
+
+    // Act: Game Over frame
+    gameOverRenderer.render(
+      snapshotOf(gameOverState, { bests: { bestScore: 9, bestCombo: 4 } }),
+      16,
+    );
+
+    // Assert: Game Over prompt and key hint are separated inside the prompt band
+    expectPromptAndKeyHintSeparated(gameOverContext.drawLog, 'PRESS R TO RESTART', KEY_HINT_TEXT);
   });
 });
 
