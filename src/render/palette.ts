@@ -3,8 +3,9 @@
  *
  * Single source of truth for the 16 palette tokens, Space Grotesk typography
  * constants, the 720x960 layout bands, and the slab readability metrics defined
- * in `docs/asset-ui-manifest.md` (§3, §5.1, §6.2). No other render module
- * hardcodes a colour or a layout coordinate.
+ * in `docs/asset-ui-manifest.md` (§3, §5.1, §6.2). Render modules should
+ * reference these tokens and bands rather than hardcoding colours; some
+ * screen/HUD modules still place elements with local coordinates.
  *
  * Pure and headless: no DOM, Electron, or filesystem dependency.
  */
