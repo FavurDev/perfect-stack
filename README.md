@@ -52,7 +52,38 @@ Additional helper scripts:
 | `SPACE` or Left-Click | Start the run (from Title) or place the active slab (during Playing) |
 | `R`                   | Restart the run (from Game Over)                                     |
 | `M`                   | Toggle mute state                                                    |
+| `D`                   | Toggle Demo Mode on or off (does not restart the current run)        |
 | `Escape`              | Quit the application                                                 |
+
+## Demo Mode
+
+Demo Mode is a deterministic, geometry-driven autonomous player that demonstrates real gameplay
+through the same validated `GameCommand` dispatcher as physical input. It never mutates simulation
+state directly and never writes the normal-player `bests.json`.
+
+Launch flags (passed to Electron after `.`):
+
+| Flag                       | Effect                                                                                   |
+| -------------------------- | ---------------------------------------------------------------------------------------- |
+| `--demo`                   | Start in Demo Mode (implies `--demo-loop` unless overridden)                             |
+| `--demo-miss-at=<level>`   | Level at which the demo performs its deliberate complete miss (positive integer, default `20`) |
+| `--demo-loop`              | Restart automatically after Game Over (default when `--demo` is set)                     |
+| `--no-demo-loop`           | Stop after the first Game Over instead of restarting                                     |
+| `--demo-loop=false`        | Equivalent to `--no-demo-loop`                                                           |
+
+Example:
+
+```bash
+npx electron . --user-data-dir=C:	emp\perfect-stack-demo --demo --demo-miss-at=20 --demo-loop
+```
+
+- **Runtime toggle:** press `D` during play to enable or disable Demo Mode. Disabling drops pending
+  demo commands without restarting the current run, returning control to physical input.
+- **Persistence isolation:** a `--demo` launch injects the no-write persistence port, and any run
+  touched by a demo-origin command never updates normal-player bests (ADR-008). A fresh normal run
+  started afterward saves normally.
+- **Invalid options:** malformed `--demo-miss-at` / `--demo-loop` values or an unreachable level-1
+  miss fail startup with `InvalidConfigError` before a run begins.
 
 ## Persistence
 
