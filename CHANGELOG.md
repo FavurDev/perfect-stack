@@ -121,3 +121,56 @@ rendering, and a real-application first-light capture with preserved earlier pro
   100% statements, branches, functions and lines over exactly `src/simulation/**` and
   `src/persistence/**`; `npm run build`, `npm run typecheck`, `npm run lint` and
   `npm run format:check` exit 0.
+
+### Sprint 3 — Finished Presentation and Autonomous Demonstration (2026-12-26)
+
+Milestone M3: original Aurora Slate assets and provenance, the finished Canvas 2D presentation and UI,
+reactive audio, a deterministic autonomous Demo Mode, and progressive real-window proof.
+
+#### Added
+
+- 16 original Aurora Slate sprites under `src/assets/sprites/` and three Space Grotesk weights
+  (Regular/Medium/Bold) plus `OFL.txt` under `src/assets/fonts/`, with provenance recorded in
+  `src/assets/README.md` and `README.md`, resolving TD-007 (commits `f3e95d0`, `6f8ec9c`).
+- Finished Aurora Slate Canvas 2D presentation and UI: `src/render/palette.ts`, `sprites.ts`,
+  `animation.ts`, `particles.ts`, `hud.ts` and `screens.ts` plus `src/render/canvas.ts` and
+  `src/renderer.ts`, with `tests/renderPresentation.test.ts` and `tests/renderLifecycle.test.ts`
+  (commit `8c50092`).
+- Reactive audio: `src/audio/types.ts`, `sfx.ts` and `music.ts`, `tests/audioAdapters.test.ts`
+  (21 tests), 10 WAV SFX under `src/assets/sfx/` and 5 OGG music tracks under `src/assets/music/`
+  (commit `5034d21`).
+- Deterministic autonomous Demo Mode: `src/demo/demoController.ts`, `--demo`/`--demo-miss-at`/
+  `--demo-loop` launch wiring, the D toggle lifecycle, a no-write persistence port,
+  `tests/demoController.test.ts` and `tests/demoPersistence.test.ts` (commit `5dea733`).
+- Integrated asset/audio manifest suite `tests/assetAudio.test.ts` (6 tests) and progressive
+  real-window proof captures `visual-proof/03-title-aurora.png` through
+  `visual-proof/10-restart.png` with manifest rows in `visual-proof/README.md` (commit `886e0a8`).
+
+#### Changed
+
+- The Title and Game Over secondary key hint moved clear of the primary prompt
+  (`KEY_HINT_BASELINE_Y` 934 → 910 in `src/render/screens.ts`), a no-overlap render test added to
+  `tests/renderPresentation.test.ts`, and captures 03 and 09 re-captured (commit `2dd139f`).
+
+#### Fixed
+
+- The Title and Game Over screens drew the secondary key hint overlapping the primary prompt
+  (RF-246c184e1276fb46a0ae, HIGH); resolved in commit `2dd139f`.
+
+#### Known limitations
+
+- Capture metadata reports `capture_status: unverified` (`source_receipt_unavailable` /
+  `application_scope_unknown`) — a corroboration gap only.
+- No live audio-device listening; the OGG music tracks were analyzed via WAV conversions capped at
+  60 s.
+- Restart was observed via the `--demo-loop` normal restart command rather than a physical R keypress.
+- The 09 re-capture came from a Demo Mode run and shows BEST 0 · BEST COMBO 0 with the New Best
+  badge.
+- Open technical debt: TD-002, TD-008, TD-011, TD-017 (MEDIUM) and the LOW items TD-003..TD-016,
+  TD-018, TD-019.
+
+#### Verification
+
+- 261/261 tests passing (`npm test`, vitest run, non-watch, Node environment); 100% statements,
+  branches, functions and lines over exactly `src/simulation/**` and `src/persistence/**`;
+  `npm run build`, `npm run typecheck`, `npm run lint` and `npm run format:check` exit 0.
