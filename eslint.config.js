@@ -29,6 +29,17 @@ module.exports = tseslint.config(
         tsconfigRootDir: __dirname,
       },
     },
+    rules: {
+      // Underscore-prefixed parameters are the project convention for
+      // intentionally unused callback/interface parameters.
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
+      // Arrow shorthands that forward a void call (e.g. `() => fn()`) are
+      // idiomatic in test doubles and callbacks.
+      '@typescript-eslint/no-confusing-void-expression': ['error', { ignoreArrowShorthand: true }],
+    },
   },
   {
     files: ['**/*.js'],

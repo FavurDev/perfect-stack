@@ -37,15 +37,32 @@ import { createInputAdapter } from './input/input.js';
 import type { KeyEventTarget, PointerEventTarget } from './input/input.js';
 import type { Logger } from './logging.js';
 import type { ShellBridgeApi } from './preload.js';
-import { createFirstLightRenderer, createFixedStepClock } from './render/canvas.js';
+import { createMusicPlayer } from './audio/music.js';
+import type { MusicPlayer } from './audio/music.js';
+import { createSfxPlayer } from './audio/sfx.js';
+import type { SfxPlayer } from './audio/sfx.js';
+import { AssetLoadError } from './audio/types.js';
+import type { AudioByteLoader, AudioSnapshot } from './audio/types.js';
+import { createAuroraRenderer, createFixedStepClock } from './render/canvas.js';
 import type {
+  AuroraRenderer,
+  AuroraRenderSnapshot,
   BestsView,
-  Canvas2DContextLike,
-  CanvasElementLike,
   ClockAdvanceResult,
+  PresentationCanvas2DContextLike,
+  PresentationCanvasElementLike,
 } from './render/canvas.js';
+import { loadSpriteAtlas, resolveDefaultResourceRoot } from './render/sprites.js';
+import type {
+  CanvasImageSourceLike,
+  FontAssetLoader,
+  FontManifestEntry,
+  SpriteAtlas,
+  SpriteImageLoader,
+} from './render/sprites.js';
 import {
   assertValidConfig,
+  cameraOffsetFor,
   createRun,
   DEFAULT_SIM_CONFIG,
   place,
@@ -54,6 +71,7 @@ import {
   transitionForCommand,
 } from './simulation/index.js';
 import type {
+  CosmeticOverhang,
   GameCommand,
   PersistedData,
   PlacementResult,
@@ -86,6 +104,8 @@ export interface CommandResult {
   readonly snapshot: RunState;
   /** Resolved placement result; present only for an accepted `place`. */
   readonly placement?: PlacementResult;
+  /** Cosmetic overhang descriptors spawned by an accepted `place` (frozen copy). */
+  readonly overhangs?: readonly CosmeticOverhang[];
 }
 
 /** Narrow persistence port injected by the composition root (Task 3 wiring). */
@@ -445,7 +465,15 @@ export function createCommandDispatcher(options: DispatcherOptions): CommandDisp
               }
             }
           }
-          return { accepted: true, snapshot: getSnapshot(), placement: outcome.result };
+          const frozenOverhangs: readonly CosmeticOverhang[] = Object.freeze(
+            outcome.overhangs.map((overhang) => Object.freeze({ ...overhang })),
+          );
+          return {
+            accepted: true,
+            snapshot: getSnapshot(),
+            placement: outcome.result,
+            overhangs: frozenOverhangs,
+          };
         } finally {
           inFlight = false;
         }
@@ -661,6 +689,188 @@ export function createDemoLifecycleManager(
   return { isEnabled, enable, disable, toggle, tick, dispose };
 }
 
+/** Options for {@link createPresentationSession}. */
+export interface PresentationSessionOptions {
+  /** Shared authoritative dispatcher. */
+  readonly dispatcher: CommandDispatcher;
+  /** Aurora Slate renderer receiving placement and transition events. */
+  readonly renderer: AuroraRenderer;
+  /** Narrow SFX port (Task 3). */
+  readonly sfxPlayer: SfxPlayer;
+  /** Narrow music port (Task 3). */
+  readonly musicPlayer: MusicPlayer;
+  /** Structured logger for absorbed audio callback errors. */
+  readonly logger: Logger;
+  /** Simulation configuration; defaults to `DEFAULT_SIM_CONFIG`. */
+  readonly config?: SimConfig;
+}
+
+/** Presentation session bridging command outcomes to renderer and audio ports. */
+export interface PresentationSession {
+  /** Route one dispatched command result to the renderer and audio ports. */
+  handleCommandResult(command: GameCommand, prevState: RunState, result: CommandResult): void;
+  /** Dispose the renderer and both audio ports; idempotent. */
+  dispose(): void;
+}
+
+/**
+ * Create a presentation session that routes accepted command results to the
+ * Aurora renderer and the narrow audio ports.
+ *
+ * Every audio call is isolated in a try/catch so a throwing adapter can never
+ * abort rendering or mutate authoritative state.
+ *
+ * @param options Dispatcher, renderer, audio ports, logger, and optional config.
+ * @returns A {@link PresentationSession}.
+ */
+export function createPresentationSession(
+  options: PresentationSessionOptions,
+): PresentationSession {
+  const config: SimConfig = options.config ?? DEFAULT_SIM_CONFIG;
+  let disposed = false;
+  let previousBestScore = options.dispatcher.getBests().bestScore;
+  let previousBestCombo = options.dispatcher.getBests().bestCombo;
+
+  const safeAudio = (action: string, fn: () => void): void => {
+    try {
+      fn();
+    } catch (error: unknown) {
+      options.logger.warn({
+        event: 'audio-callback-error',
+        action,
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
+  const buildAudioSnapshot = (state: RunState): AudioSnapshot => ({
+    state: state.state,
+    level: state.level,
+    combo: state.combo,
+  });
+
+  const handleCommandResult = (
+    command: GameCommand,
+    prevState: RunState,
+    result: CommandResult,
+  ): void => {
+    if (disposed || !result.accepted) {
+      return;
+    }
+    const nextState = result.snapshot;
+
+    if (command === 'start') {
+      previousBestScore = options.dispatcher.getBests().bestScore;
+      previousBestCombo = options.dispatcher.getBests().bestCombo;
+      options.renderer.reset();
+      options.renderer.onStateTransition(prevState.state, nextState.state, false);
+      safeAudio('sfx-start', () => {
+        options.sfxPlayer.play('uiStart');
+      });
+      safeAudio('music-sync', () => {
+        options.musicPlayer.update(buildAudioSnapshot(nextState));
+      });
+      return;
+    }
+
+    if (command === 'restart') {
+      previousBestScore = options.dispatcher.getBests().bestScore;
+      previousBestCombo = options.dispatcher.getBests().bestCombo;
+      options.renderer.reset();
+      options.renderer.onStateTransition(prevState.state, nextState.state, false);
+      safeAudio('sfx-restart', () => {
+        options.sfxPlayer.play('uiRestart');
+      });
+      safeAudio('music-sync', () => {
+        options.musicPlayer.update(buildAudioSnapshot(nextState));
+      });
+      return;
+    }
+
+    if (command === 'toggleMute') {
+      const muted = options.dispatcher.isMuted();
+      safeAudio('sfx-mute', () => {
+        options.sfxPlayer.setMuted(muted);
+      });
+      safeAudio('music-mute', () => {
+        options.musicPlayer.setMuted(muted);
+      });
+      safeAudio('sfx-mute-toggle', () => {
+        options.sfxPlayer.play('muteToggle');
+      });
+      return;
+    }
+
+    if (command === 'place' && result.placement !== undefined) {
+      const placement = result.placement;
+      const anchorSlab =
+        placement.kind === 'miss'
+          ? prevState.activeSlab
+          : (nextState.tower[nextState.tower.length - 1] ?? null);
+      const overhangs = result.overhangs ?? [];
+      const camOffset = cameraOffsetFor(nextState.level, config);
+      options.renderer.onPlacement(placement, anchorSlab, overhangs, camOffset, config);
+
+      if (placement.kind === 'perfect') {
+        safeAudio('sfx-perfect', () => {
+          options.sfxPlayer.play('perfect');
+        });
+      } else if (placement.kind === 'success') {
+        if (placement.overhangWidth > 0) {
+          safeAudio('sfx-slice', () => {
+            options.sfxPlayer.play('slice');
+          });
+          if (overhangs.length > 0) {
+            safeAudio('sfx-overhang', () => {
+              options.sfxPlayer.play('overhangFall');
+            });
+          }
+        } else {
+          safeAudio('sfx-placement', () => {
+            options.sfxPlayer.play('placement');
+          });
+        }
+      } else {
+        // PlacementResult.kind is a closed union of perfect | success | miss.
+        safeAudio('sfx-miss', () => {
+          options.sfxPlayer.play('miss');
+        });
+        safeAudio('sfx-gameover', () => {
+          options.sfxPlayer.play('gameOver');
+        });
+        const isNewBest =
+          nextState.score > previousBestScore || nextState.bestCombo > previousBestCombo;
+        options.renderer.onStateTransition(prevState.state, nextState.state, isNewBest);
+      }
+
+      if (placement.milestoneFired) {
+        safeAudio('sfx-milestone', () => {
+          options.sfxPlayer.play('comboMilestone');
+        });
+      }
+      safeAudio('music-sync', () => {
+        options.musicPlayer.update(buildAudioSnapshot(nextState));
+      });
+    }
+  };
+
+  const dispose = (): void => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    options.renderer.dispose();
+    safeAudio('sfx-dispose', () => {
+      options.sfxPlayer.dispose();
+    });
+    safeAudio('music-dispose', () => {
+      options.musicPlayer.dispose();
+    });
+  };
+
+  return { handleCommandResult, dispose };
+}
+
 const loglevelLogger = log.getLogger('perfect-stack-renderer');
 loglevelLogger.setLevel('info');
 
@@ -733,11 +943,9 @@ function renderRecoverableError(): void {
 }
 
 /**
- * Adapt a real `HTMLCanvasElement` to the structural `CanvasElementLike` used by
- * the first-light renderer. `HTMLCanvasElement.getContext` is overloaded, so a
- * small wrapper narrows it to the 2D context without casts.
+ * Adapt a real `HTMLCanvasElement` to the structural presentation canvas seam.
  */
-function adaptCanvasElement(canvas: HTMLCanvasElement): CanvasElementLike {
+function adaptPresentationCanvasElement(canvas: HTMLCanvasElement): PresentationCanvasElementLike {
   return {
     get width(): number {
       return canvas.width;
@@ -752,8 +960,80 @@ function adaptCanvasElement(canvas: HTMLCanvasElement): CanvasElementLike {
       canvas.height = value;
     },
     style: canvas.style,
-    getContext: (contextId: '2d'): Canvas2DContextLike | null => canvas.getContext(contextId),
+    // IMPLEMENTATION DECISION: narrow the real CanvasRenderingContext2D to the
+    // structural presentation seam at this single composition-root boundary.
+    // Rationale: the seam types `drawImage` with the structural
+    // `CanvasImageSourceLike`, which the DOM overload does not accept directly.
+    // Alternatives: widening the seam to DOM types (rejected: breaks headless fakes).
+    getContext: (contextId: '2d'): PresentationCanvas2DContextLike | null =>
+      canvas.getContext(contextId) as unknown as PresentationCanvas2DContextLike | null,
   };
+}
+
+/** Browser image loader for the sprite atlas (resolves one manifest URL). */
+function createBrowserImageLoader(): SpriteImageLoader {
+  return (resolvedPath: string): Promise<CanvasImageSourceLike> =>
+    new Promise<CanvasImageSourceLike>((resolve, reject) => {
+      const image = new Image();
+      image.onload = (): void => {
+        resolve(image);
+      };
+      image.onerror = (): void => {
+        reject(new Error(`failed to load image ${resolvedPath}`));
+      };
+      image.src = resolvedPath;
+    });
+}
+
+/** Browser font loader registering each bundled Space Grotesk weight. */
+function createBrowserFontLoader(): FontAssetLoader {
+  return async (entry: FontManifestEntry, resolvedPath: string): Promise<void> => {
+    const face = new FontFace('Space Grotesk', `url(${resolvedPath})`, {
+      weight: String(entry.weight),
+    });
+    await face.load();
+    document.fonts.add(face);
+  };
+}
+
+/** Resolve an audio manifest path against the injected resource root. */
+function resolveAudioAssetUrl(resourceRoot: string, assetPath: string): string {
+  const normalizedRoot = resourceRoot.replace(/\/+$/, '');
+  const marker = 'assets/';
+  const markerIndex = assetPath.lastIndexOf(marker);
+  const relative = markerIndex >= 0 ? assetPath.slice(markerIndex + marker.length) : assetPath;
+  return `${normalizedRoot}/${relative}`;
+}
+
+/** Fetch-based byte loader for the audio adapters. */
+function createFetchByteLoader(resourceRoot: string): AudioByteLoader {
+  return async (assetPath: string): Promise<ArrayBuffer> => {
+    const url = resolveAudioAssetUrl(resourceRoot, assetPath);
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`failed to fetch ${url}: ${String(response.status)}`);
+    }
+    return response.arrayBuffer();
+  };
+}
+
+/** Paint a visible, fail-visible asset error notice on the canvas. */
+function paintAssetErrorNotice(canvas: HTMLCanvasElement, error: AssetLoadError): void {
+  const ctx = canvas.getContext('2d');
+  if (ctx === null) {
+    return;
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#0B1026';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FF5C7A';
+  ctx.font = "700 24px 'Space Grotesk', sans-serif";
+  ctx.fillText('ASSET LOAD FAILED', canvas.width / 2, canvas.height / 2 - 24);
+  ctx.fillStyle = '#F2F6FF';
+  ctx.font = "500 16px 'Space Grotesk', sans-serif";
+  ctx.fillText(`Missing asset: ${error.asset}`, canvas.width / 2, canvas.height / 2 + 16);
 }
 
 /** Minimal DOM event-target surface satisfied by `Window` and `HTMLCanvasElement`. */
@@ -799,112 +1079,171 @@ export function bootstrapRenderer(): void {
     return;
   }
 
-  try {
-    const persistencePort = createRendererPersistencePort(window.shellBridge, rendererLogger);
-    const launchOptions: LaunchOptions = readLaunchOptions(window.shellBridge);
-    const dispatcher = createCommandDispatcher({
-      seed: 1,
-      config: DEFAULT_SIM_CONFIG,
-      logger: rendererLogger,
-      persistencePort,
-      onQuit: () => {
-        window.shellBridge?.requestQuit();
-      },
-      onMuteChange: (muted) => {
-        window.shellBridge?.reportMuteChanged(muted);
-      },
-      onAfterStep: () => {
-        demoManager.tick();
-      },
-    });
-    const demoManager: DemoLifecycleManager = createDemoLifecycleManager({
-      dispatcher,
-      config: DEFAULT_SIM_CONFIG,
-      demoOptions: {
-        missAtLevel: launchOptions.demoMissAt,
-        loop: launchOptions.demoLoop,
-        startDelaySteps: 18,
-        restartDelaySteps: 90,
-      },
-      logger: rendererLogger,
-    });
-    if (launchOptions.demo) {
-      demoManager.enable();
-    }
-    const normalClient = createCommandClient(dispatcher, 'normal');
-    const renderer = createFirstLightRenderer(
-      adaptCanvasElement(canvas),
-      rendererLogger,
-      window.devicePixelRatio || 1,
-    );
-    const input = createInputAdapter({
-      windowTarget: adaptEventTarget(window),
-      canvasTarget: adaptEventTarget(canvas),
-      logger: rendererLogger,
-      getState: () => normalClient.getSnapshot().state,
-      onCommand: (command) => {
-        normalClient.send(command);
-      },
-      onToggleDemo: () => {
-        demoManager.toggle();
-      },
-    });
+  const resourceRoot = resolveDefaultResourceRoot(window.location.href);
+  const debugEnabled = new URLSearchParams(window.location.search).get('debug') === '1';
 
-    let rafId: number | null = null;
-    let lastTimestampMs: number | null = null;
-    let stopped = false;
-
-    const renderCurrent = (interpolationAlpha: number): void => {
-      renderer.render({
-        runState: dispatcher.getSnapshot(),
-        interpolationAlpha,
-        bests: dispatcher.getBests(),
-        muted: dispatcher.isMuted(),
-        lastPlacement: dispatcher.getLastPlacement(),
-        config: DEFAULT_SIM_CONFIG,
+  void (async (): Promise<void> => {
+    let atlas: SpriteAtlas;
+    try {
+      atlas = await loadSpriteAtlas({
+        resourceRoot,
+        imageLoader: createBrowserImageLoader(),
+        fontLoader: createBrowserFontLoader(),
       });
-    };
-
-    const tick = (nowMs: number): void => {
-      if (stopped) {
+    } catch (error: unknown) {
+      if (error instanceof AssetLoadError) {
+        rendererLogger.error({
+          code: error.code,
+          event: 'asset-load-failed',
+          asset: error.asset,
+          detail: error.detail,
+        });
+        paintAssetErrorNotice(canvas, error);
         return;
       }
-      try {
-        const frameDeltaMs = lastTimestampMs === null ? 0 : Math.max(0, nowMs - lastTimestampMs);
-        lastTimestampMs = nowMs;
-        const clockResult = dispatcher.advanceClock(frameDeltaMs);
-        // Title and GameOver execute zero simulation steps, so tick the demo once
-        // per frame there to drive start/restart delays deterministically.
-        if (clockResult.stepsExecuted === 0) {
+      rendererLogger.error({ event: 'renderer-init-failed', error: String(error) });
+      renderRecoverableError();
+      return;
+    }
+
+    try {
+      const persistencePort = createRendererPersistencePort(window.shellBridge, rendererLogger);
+      const launchOptions: LaunchOptions = readLaunchOptions(window.shellBridge);
+      const dispatcher = createCommandDispatcher({
+        seed: 1,
+        config: DEFAULT_SIM_CONFIG,
+        logger: rendererLogger,
+        persistencePort,
+        onQuit: () => {
+          window.shellBridge?.requestQuit();
+        },
+        onMuteChange: (muted) => {
+          window.shellBridge?.reportMuteChanged(muted);
+        },
+        onAfterStep: () => {
           demoManager.tick();
+        },
+      });
+      const auroraRenderer = createAuroraRenderer({
+        canvas: adaptPresentationCanvasElement(canvas),
+        atlas,
+        logger: rendererLogger,
+        devicePixelRatio: window.devicePixelRatio || 1,
+        debugEnabled,
+      });
+      const loadBytes = createFetchByteLoader(resourceRoot);
+      const sfxPlayer = createSfxPlayer({ logger: rendererLogger, loadBytes });
+      const musicPlayer = createMusicPlayer({ logger: rendererLogger, loadBytes });
+      const session = createPresentationSession({
+        dispatcher,
+        renderer: auroraRenderer,
+        sfxPlayer,
+        musicPlayer,
+        logger: rendererLogger,
+        config: DEFAULT_SIM_CONFIG,
+      });
+      void sfxPlayer.init();
+      void musicPlayer.init();
+
+      // Route demo-origin command results through the same presentation session.
+      const demoDispatcher: CommandDispatcher = {
+        ...dispatcher,
+        dispatch: (command, context) => {
+          const prevState = dispatcher.getSnapshot();
+          const result = dispatcher.dispatch(command, context);
+          session.handleCommandResult(command, prevState, result);
+          return result;
+        },
+      };
+      const demoManager: DemoLifecycleManager = createDemoLifecycleManager({
+        dispatcher: demoDispatcher,
+        config: DEFAULT_SIM_CONFIG,
+        demoOptions: {
+          missAtLevel: launchOptions.demoMissAt,
+          loop: launchOptions.demoLoop,
+          startDelaySteps: 18,
+          restartDelaySteps: 90,
+        },
+        logger: rendererLogger,
+      });
+      if (launchOptions.demo) {
+        demoManager.enable();
+      }
+      const normalClient = createCommandClient(dispatcher, 'normal');
+      const input = createInputAdapter({
+        windowTarget: adaptEventTarget(window),
+        canvasTarget: adaptEventTarget(canvas),
+        logger: rendererLogger,
+        getState: () => normalClient.getSnapshot().state,
+        onCommand: (command) => {
+          const prevState = dispatcher.getSnapshot();
+          const result = normalClient.send(command);
+          session.handleCommandResult(command, prevState, result);
+        },
+        onToggleDemo: () => {
+          demoManager.toggle();
+        },
+      });
+
+      let rafId: number | null = null;
+      let lastTimestampMs: number | null = null;
+      let stopped = false;
+
+      const renderCurrent = (interpolationAlpha: number, frameDeltaMs: number): void => {
+        const snapshot: AuroraRenderSnapshot = {
+          runState: dispatcher.getSnapshot(),
+          interpolationAlpha,
+          bests: dispatcher.getBests(),
+          muted: dispatcher.isMuted(),
+          lastPlacement: dispatcher.getLastPlacement(),
+          config: DEFAULT_SIM_CONFIG,
+          demoActive: demoManager.isEnabled(),
+        };
+        auroraRenderer.render(snapshot, frameDeltaMs);
+      };
+
+      const tick = (nowMs: number): void => {
+        if (stopped) {
+          return;
         }
-        renderCurrent(clockResult.interpolationAlpha);
-        rafId = window.requestAnimationFrame(tick);
-      } catch (error) {
+        try {
+          const frameDeltaMs = lastTimestampMs === null ? 0 : Math.max(0, nowMs - lastTimestampMs);
+          lastTimestampMs = nowMs;
+          const clockResult = dispatcher.advanceClock(frameDeltaMs);
+          // Title and GameOver execute zero simulation steps, so tick the demo once
+          // per frame there to drive start/restart delays deterministically.
+          if (clockResult.stepsExecuted === 0) {
+            demoManager.tick();
+          }
+          renderCurrent(clockResult.interpolationAlpha, frameDeltaMs);
+          rafId = window.requestAnimationFrame(tick);
+        } catch (error) {
+          stopped = true;
+          rendererLogger.error({ event: 'renderer-frame-failed', error: String(error) });
+          renderRecoverableError();
+        }
+      };
+
+      // Paint the initial Title frame immediately so ready-to-show displays the real scene.
+      renderCurrent(0, 0);
+      rafId = window.requestAnimationFrame(tick);
+
+      window.addEventListener('beforeunload', () => {
         stopped = true;
-        rendererLogger.error({ event: 'renderer-frame-failed', error: String(error) });
-        renderRecoverableError();
-      }
-    };
-
-    // Paint the initial Title frame immediately so ready-to-show displays the real scene.
-    renderCurrent(0);
-    rafId = window.requestAnimationFrame(tick);
-
-    window.addEventListener('beforeunload', () => {
-      stopped = true;
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-      }
-      demoManager.dispose();
-      input.dispose();
-      renderer.dispose();
-      dispatcher.dispose();
-    });
-  } catch (error) {
-    rendererLogger.error({ event: 'renderer-init-failed', error: String(error) });
-    renderRecoverableError();
-  }
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+        }
+        demoManager.dispose();
+        input.dispose();
+        session.dispose();
+        atlas.dispose();
+        dispatcher.dispose();
+      });
+    } catch (error) {
+      rendererLogger.error({ event: 'renderer-init-failed', error: String(error) });
+      renderRecoverableError();
+    }
+  })();
 }
 
 // Guard auto-bootstrap so headless Node Vitest imports do not access DOM globals.
