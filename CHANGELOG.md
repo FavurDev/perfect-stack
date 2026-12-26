@@ -174,3 +174,63 @@ reactive audio, a deterministic autonomous Demo Mode, and progressive real-windo
 - 261/261 tests passing (`npm test`, vitest run, non-watch, Node environment); 100% statements,
   branches, functions and lines over exactly `src/simulation/**` and `src/persistence/**`;
   `npm run build`, `npm run typecheck`, `npm run lint` and `npm run format:check` exit 0.
+
+### Sprint 4 — Visual Proof, CI, and Windows Release (2026-12-26)
+
+Milestone M4: the seventeen-item real-application proof set reconciled, reproducible Windows CI,
+the finished-project README and command verification, portable and NSIS Windows artifacts,
+outside-repository packaged play through Game Over, and final release traceability.
+
+#### Added
+
+- `visual-proof/README.md` rewritten with manifest rows 01–13 plus supplementary captures, the
+  seventeen-item SOW Required Proof mapping, the shipped art/audio/UI manifest, launch details,
+  observation IDs and limitations; three new real-window showcase captures
+  `visual-proof/11-slab-material.png`, `visual-proof/12-background-environment.png` and
+  `visual-proof/13-hud-ui.png` (captures 01–10 unmodified) (commit `65d61b7`).
+- `.github/workflows/ci.yml` — a `windows-latest` job on Node 24.x with steps `npm ci` →
+  `format:check` → `lint` → `typecheck` → `npm test` → `test:coverage` → `build`, coverage
+  artifact upload, `CI=true` and a 30-minute timeout — and `docs/ci-validation.md` recording all
+  seven canonical local runs (commit `eeb36f2`).
+- Windows artifacts `release/PerfectStack-portable.exe` (380,010,980 bytes) and
+  `release/PerfectStack-Setup-0.1.0.exe` (380,953,062 bytes) built with a CLI-only
+  store-compression override after canonical `npm run dist` exceeded the 120 s budget;
+  `visual-proof/17-packaged-showcase.png` and its manifest row; `docs/packaged-play-validation.md`
+  (commit `a35eaf4`).
+- `docs/release-traceability.md` — eight pending requirements mapped to delivered artifacts and
+  retained evidence, the seventeen-item proof reconciliation 17/17, AC-10/AC-11 reconciliation,
+  product gaps none, evidence gaps E1–E12, and the accepted Sprint 1–3 limitations preserved as
+  accepted historical scope (commit `c7acf5a`).
+
+#### Changed
+
+- `README.md` rewritten to the finished release state (all SOW.44 topics, the current layout,
+  scoped `eslint src tests`, 21 files / 261 tests, the complete proof tree, and CI and packaging
+  matching the delivered configuration) and `docs/readme-command-verification.md` added
+  (commit `ee1f53a`).
+
+#### Fixed
+
+- `docs/release-traceability.md` was not Prettier-formatted, so `npm run format:check` exited 1 on
+  the finished tree (RF-679e84ec2ae7059bbb4f, HIGH); resolved in commit `13b7eaf` with a
+  formatting-only change (5 Markdown table delimiter rows, 52 insertions / 52 deletions, content
+  unchanged).
+
+#### Known limitations
+
+- Hosted GitHub Actions execution is unverified (no git remote configured).
+- `release/` is gitignored, so the Windows artifacts are absent from the working tree.
+- Capture metadata reports `capture_status: unverified`.
+- No live audio-device listening.
+- Canonical `npm run dist` exceeded the 120 s budget; the artifacts were built with the CLI
+  store-compression override.
+- macOS/Linux packaging is documented only.
+- Open technical debt: TD-020 (documentation-accuracy findings, 2 MEDIUM + 10 LOW) and TD-017's
+  register entry still reads OPEN.
+
+#### Verification
+
+- 261/261 tests passing (`npm test`, vitest run, non-watch, Node environment); 100% statements,
+  branches, functions and lines over exactly `src/simulation/**` and `src/persistence/**`;
+  `npm run build`, `npm run typecheck`, `npm run lint` and `npm run format:check` all exit 0 on
+  the finished tree.
