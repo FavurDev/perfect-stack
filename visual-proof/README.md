@@ -18,34 +18,8 @@ supplementary evidence only; they are not milestone proof captures.
 
 | Filename | Purpose | Application State | Input Sequence | Seed Relevance | Score / Combo | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| `02-first-light-before.png` | Supplementary: Title frame before any physical input, showing the base slab and the bottom start prompt. | `SCORE 0`, `STATE: Title  LEVEL: 0  COMBO: 0`, `BEST: 0  BEST COMBO: 0  MUTE: OFF`; single base slab; bottom prompt `SPACE or Left-Click to Start  |  ESC to Quit`. | 1) Launch; 2) capture before input. | Seed `1` (renderer default). | `SCORE 0`, `COMBO: 0`, `BEST: 0`, `BEST COMBO: 0`. | Supplementary (retained; never overwritten) |
+| `02-first-light-before.png` | Supplementary: Title frame before any physical input, showing the base slab and the bottom start prompt. | `SCORE 0`, `STATE: Title  LEVEL: 0  COMBO: 0`, `BEST: 0  BEST COMBO: 0  MUTE: OFF`; single base slab; bottom prompt `SPACE or Left-Click to Start` / `ESC to Quit`. | 1) Launch; 2) capture before input. | Seed `1` (renderer default). | `SCORE 0`, `COMBO: 0`, `BEST: 0`, `BEST COMBO: 0`. | Supplementary (retained; never overwritten) |
 | `02-first-light-after-start.png` | Supplementary: Playing frame immediately after the SPACE start press, showing the first active slab in motion above the base. | `SCORE 0`, `STATE: Playing  LEVEL: 0  COMBO: 0`, `BEST: 0  BEST COMBO: 0  MUTE: OFF`; base slab plus one active golden slab; no bottom prompt. | 1) Launch; 2) press SPACE (Title -> Playing); 3) capture. | Seed `1` (renderer default). | `SCORE 0`, `COMBO: 0`, `BEST: 0`, `BEST COMBO: 0`. | Supplementary (retained; never overwritten) |
-
-## Shipped Art / Audio / UI Manifest
-
-- **Current status (Sprint 1):** the GUI spike renders exactly one primitive slab (`240x48` logical
-  pixels at `(240, 456)`) plus a diagnostic text readout. There is no production art, no HUD, no
-  particles, no gameplay placement, and no audio.
-- **Current status (Sprint 2 — first light):** the running window renders the intermediate geometric
-  slab/tower/base stack (base slab, alternating placed-slab fills, one active moving slab) plus the
-  HUD readout (`SCORE`, `STATE`, `LEVEL`, `COMBO`, `BEST`, `BEST COMBO`, `MUTE`, `LAST`). This is
-  intermediate geometric rendering, distinct from the Sprint 1 single spike primitive and still
-  intermediate prior to the M3 Aurora Slate assets.
-- **Current status (Sprint 3 — M3 Aurora Slate):** the running window renders the finished Aurora
-  Slate presentation: layered aurora background, sprite atlas (16 sprites + 3 fonts), polished HUD
-  frame with score/combo/best/mute/demo markers, Title and Game Over screens, Perfect/milestone
-  bursts, and shipped SFX (10 WAV) and music (5 OGG) assets. See `docs/asset-ui-manifest.md` and
-  `docs/audio-direction.md`.
-- **Excluded from release presentation:** the spike palette (`#0B1026`, `#1E2A5A`, `#38BDF8`,
-  `#7DD3FC`, `#FCD34D`, `#E0F2FE`, `#E2E8F0`, `#94A3B8`) and the diagnostic readout are spike-only
-  scaffolding. They must not appear in later release presentation.
-- **Deferred:** production Aurora Slate assets, UI chrome, and audio are deferred to M3 and are
-  tracked in `docs/asset-ui-manifest.md` and `docs/audio-direction.md`.
-
-## Packaging Evidence
-
-`packaging-spike.log` retains the full `npm run dist` output, exit code, artifact path and byte
-size for `release/PerfectStack-portable.exe`, plus the packaged-artifact launch verification.
 
 ## Sprint 3 — M3 Aurora Slate Presentation Proof (Task 5)
 
@@ -65,7 +39,7 @@ so the proof reflects the fixed Title and Game Over layout; every file is distin
 | `09-game-over-new-best.png` | Polished Game Over screen with the New Best badge. | GameOver, `SCORE 2`, `BEST 2 · BEST COMBO 0`, `NEW BEST` badge, `PRESS R TO RESTART`, secondary key hint `M Mute · Esc Quit` separated above the prompt. | Re-captured after the Task 2 repair from a real launch (`node tmp/launch-electron.cjs tmp/t2r-gameover-userdata -- --demo --demo-miss-at=2 --no-demo-loop`, window `win_000010`). | Seed `1`. | 2 / no combo. | Final (re-captured; retained). | `obs_000144` — prompt and key hint are clearly separated lines inside the bottom prompt band. |
 | `10-restart.png` | Clean playable run after Game Over -> restart — score reset to 0, fresh base slab and active slab in motion, HUD reset. | Playing, `DEMO`, `BEST 0`, score 0, `AUDIO ON`. | `--demo --demo-loop --demo-miss-at=14`; demo restart after Game Over (loop). | Seed `1`. | 0 / no combo. | Final (new; retained). | `obs_000110` (crop `obs_000140`). |
 
-### Capture notes and limitations
+### Capture notes and limitations (Sprint 3)
 
 - **Launch command:** `node tmp/launch-electron.cjs tmp/t5e-userdata -- --demo --demo-loop --demo-miss-at=14`
   (workspace-local Electron binary, isolated user-data directory, no-write persistence port).
@@ -85,3 +59,92 @@ so the proof reflects the fixed Title and Game Over layout; every file is distin
 - **Earlier captures preserved:** `01-gui-window-spike.png` and `02-first-light.png` were not
   overwritten; `03-title-aurora.png` and `09-game-over-new-best.png` were re-captured after the
   Task 2 repair (previous versions remain in git history).
+
+## Sprint 4 — M4 Final Showcase Captures (Task 1)
+
+Captures 11–13 are the three distinct final showcase captures required by Sprint 4 Task 1. Each was
+taken from a real running Electron window with an isolated user-data directory; none overwrites an
+earlier intermediate capture.
+
+| Filename | Purpose | Application State | Input Sequence | Seed Relevance | Score / Combo | Status | Observation |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `11-slab-material.png` | Final slab/material-quality showcase — slab face (translucent frosted glass with inner refraction band), edge lighting (crisp `SLAB_EDGE` outlines on settled slabs, brightest `SLAB_ACTIVE_EDGE` outline on the active slab), cut/overhang treatment (trimmed slab widths in the tower plus a detached overhang piece tumbling at the tower's left edge), and material contrast between the bright active slab and the darker settled slabs. | Playing, `DEMO`, `BEST 0`, score 6, `AUDIO ON`; seven-slab tower with trimmed widths, detached rotating overhang piece at the left edge, active slab in motion above the support. | `node tmp/launch-electron.cjs tmp/s4-13-userdata -- --demo --demo-loop --demo-miss-at=14`; captured during the demo's ordinary slice at level 5 (window `win_000001`). | Seed `1` (renderer default). | 6 / no combo. | Final (new; retained). | `obs_000003` (workspace copy `tmp/s4-13-c.png`). |
+| `12-background-environment.png` | Final background/environment showcase — the finished Aurora Slate environment (deep indigo sky gradient, layered translucent ridge silhouettes, soft bokeh light motes) visible without obscuring gameplay geometry or HUD. | Playing, `DEMO`, `BEST 0`, score 0, `AUDIO ON`; base slab plus first active slab in motion; full aurora background visible behind the playfield and HUD band. | `node tmp/launch-electron.cjs tmp/s4-12d-userdata -- --demo --demo-loop --demo-miss-at=14`; captured at the start of a run (window `win_000015`). | Seed `1` (renderer default). | 0 / no combo. | Final (new; retained). | `obs_000170` (window `win_000015`, process `node-c08239`). |
+| `13-hud-ui.png` | Final HUD/UI showcase — finished HUD hierarchy and typography: centered score numeral, left `BEST` label with `DEMO` marker, right combo badge and `AUDIO ON` readout, separated from the playfield by the subtle `hud-frame` band; all readouts legible and unobstructed. | Playing, `DEMO`, `BEST 0`, score 8, combo x2, `AUDIO ON`; HUD band fully visible above the tower and active slab. | `node tmp/launch-electron.cjs tmp/s4-13-userdata -- --demo --demo-loop --demo-miss-at=14`; captured during the demo's Perfect streak (window `win_000001`). | Seed `1` (renderer default). | 8 / x2. | Final (new; retained). | `obs_000005` (workspace copy `tmp/s4-13-e.png`). |
+
+### Capture notes and limitations (Sprint 4)
+
+- **Launch command (captures 11 and 13):** `node tmp/launch-electron.cjs tmp/s4-13-userdata -- --demo --demo-loop --demo-miss-at=14`
+  (workspace-local Electron binary, isolated user-data directory, no-write persistence port).
+  Capture 12 was taken from the retained Sprint 4 launch `node tmp/launch-electron.cjs tmp/s4-12d-userdata -- --demo --demo-loop --demo-miss-at=14`.
+- **Window facts:** title `Favur - Perfect Stack`, client capture 1079x1440 physical pixels at 150%
+  monitor scale, estimated 720x960 logical pixels, non-resizable.
+- **Capture metadata:** native capture receipts report `source_receipt_unavailable` /
+  `application_scope_unknown` (a corroboration gap, not a product failure); the pixels are retained
+  and were visually inspected.
+- **Capture 11 supersedes an earlier Sprint 4 draft:** the first `11-slab-material.png` (score 13,
+  Perfect burst) showed slab faces and edge lighting but no cut/overhang treatment, so it was
+  replaced by `obs_000003`, which shows trimmed slab widths and a detached falling overhang piece.
+  The earlier draft was untracked and is not retained.
+- **Amber cut-face flash:** the `cut-face-flash` effect lasts 180 ms and was not caught in a still
+  frame; the cut treatment is evidenced by the trimmed slab widths and the detached overhang piece.
+  A faint warm edge is visible on the falling piece in `11-slab-material.png`.
+- **Audio:** the HUD shows `AUDIO ON`; no audio-device output could be observed from the window
+  capture. Audio asset validity is covered by `tests/assetAudio.test.ts`.
+- **Demo marker:** the HUD shows `DEMO` in the left band while Demo Mode is active (drawn by
+  `src/render/hud.ts` when `demoActive` is true).
+- **Earlier captures preserved:** `01-gui-window-spike.png` and `02-first-light.png` were not
+  overwritten; `03-title-aurora.png` and `09-game-over-new-best.png` were re-captured after the
+  Sprint 3 Task 2 repair (previous versions remain in git history).
+
+## SOW Required Proof — Seventeen-Item Mapping
+
+Each SOW Required Proof item (`sow.md` §Visual Verification Protocol) mapped to the retained capture
+whose pixels establish it. An image is reused for multiple items only where its pixels show each item.
+
+| # | SOW Required Proof item | Capture(s) | Status | Notes |
+| --- | --- | --- | --- | --- |
+| 1 | GUI/window spike (`01-gui-window-spike.png`) | `01-gui-window-spike.png` | Intermediate | Sprint 1 spike; real window, primitive slab, physical input feedback. |
+| 2 | Polished Title/Ready | `03-title-aurora.png` | Final | Aurora Slate Title with wordmark, subtitle, start prompt and separated key hint. |
+| 3 | First-light gameplay (`02-first-light.png`) | `02-first-light.png` | Intermediate | Sprint 2 first light; geometric slabs and diagnostic readout. |
+| 4 | Ordinary successful placement | `04-ordinary-placement.png` | Final | Non-Perfect placement, settled tower, active slab in motion. |
+| 5 | Clear left/right slice | `05-left-slice.png`, `06-right-slice-overhang.png` | Final | Left slice (`05`) and right slice with falling overhang (`06`). |
+| 6 | Falling overhang | `06-right-slice-overhang.png`, `11-slab-material.png` | Final | Detached overhang piece falling beside the tower. |
+| 7 | Perfect effect | `07-perfect-combo.png` | Final | Golden milestone burst ring and particles around the placed slab. |
+| 8 | Combo state | `07-perfect-combo.png`, `13-hud-ui.png` | Final | Combo badge `x5` (`07`) and `x2` (`13`) in the HUD. |
+| 9 | Combo milestone | `07-perfect-combo.png` | Final | Milestone burst at combo x5. |
+| 10 | Nonzero score | `04-ordinary-placement.png`, `05-left-slice.png`, `06-right-slice-overhang.png`, `07-perfect-combo.png`, `08-tall-tower.png`, `11-slab-material.png`, `13-hud-ui.png` | Final | Nonzero score numerals visible in the HUD. |
+| 11 | Tall tower with camera elevated | `08-tall-tower.png` | Final | Level 12+ tower with camera tracking engaged. |
+| 12 | Final slab/material-quality showcase | `11-slab-material.png` | Final | Slab face, edge lighting, cut/overhang treatment, material contrast. |
+| 13 | Final background/environment showcase | `12-background-environment.png` | Final | Finished Aurora Slate environment, unobscured geometry and HUD. |
+| 14 | Final HUD/UI showcase | `13-hud-ui.png` | Final | HUD hierarchy, typography and game-state readouts. |
+| 15 | Game Over from complete miss | `09-game-over-new-best.png` | Final | Game Over panel after a complete miss. |
+| 16 | New-best state | `09-game-over-new-best.png` | Final | `NEW BEST` badge on the Game Over panel. |
+| 17 | Final polished gameplay showcase suitable for a short-form demo | `17-packaged-showcase.png` | Pending — Sprint 4 Task 4 | Assigned to Task 4 (packaged outside-repository showcase); not yet captured. |
+
+## Shipped Art / Audio / UI Manifest
+
+- **Direction:** `Aurora Slate` — edge-lit frosted glass slabs against a deep indigo night sky, warm
+  amber cut face, cyan Perfect pulse. See `docs/asset-ui-manifest.md` and `docs/audio-direction.md`.
+- **Sprites (16 PNG, `src/assets/sprites/`):** `slab-active`, `slab-settled`, `cut-face`, `overhang`,
+  `base`, `bg-sky`, `bg-ridge-far`, `bg-motes`, `particle-placement`, `fx-perfect`, `fx-milestone`,
+  `fx-miss`, `title-logo`, `hud-frame`, `panel-gameover`, `new-best`.
+- **Fonts (3 TTF + license, `src/assets/fonts/`):** `SpaceGrotesk-Regular.ttf` (400),
+  `SpaceGrotesk-Medium.ttf` (500), `SpaceGrotesk-Bold.ttf` (700), `OFL.txt` (SIL OFL 1.1).
+- **SFX (10 WAV, `src/assets/sfx/`):** `placement`, `perfect`, `slice`, `overhang-fall`,
+  `combo-milestone`, `miss`, `game-over`, `ui-start`, `ui-restart`, `mute-toggle`.
+- **Music (5 OGG, `src/assets/music/`):** `gameplay-loop`, `gameplay-percussion`, `gameplay-harmonic`,
+  `title-loop`, `gameover`.
+- **UI:** HUD band (score, `BEST`, combo badge, `DEMO` marker, `AUDIO ON`/`MUTED`), Title screen
+  (wordmark, subtitle, start prompt, key hint), Game Over panel (heading, run score, best score,
+  best combo, `NEW BEST` badge, restart prompt).
+- **Excluded from release presentation:** the spike palette (`#0B1026`, `#1E2A5A`, `#38BDF8`,
+  `#7DD3FC`, `#FCD34D`, `#E0F2FE`, `#E2E8F0`, `#94A3B8`) and the diagnostic readout are spike-only
+  scaffolding. They must not appear in later release presentation.
+- **Provenance:** every sprite, SFX and music file is original work authored for this project; the
+  only third-party asset is the Space Grotesk font (SIL OFL 1.1). See `src/assets/README.md`.
+
+## Packaging Evidence
+
+`packaging-spike.log` retains the full `npm run dist` output, exit code, artifact path and byte
+size for `release/PerfectStack-portable.exe`, plus the packaged-artifact launch verification.
