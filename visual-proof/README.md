@@ -71,6 +71,7 @@ earlier intermediate capture.
 | `11-slab-material.png` | Final slab/material-quality showcase — slab face (translucent frosted glass with inner refraction band), edge lighting (crisp `SLAB_EDGE` outlines on settled slabs, brightest `SLAB_ACTIVE_EDGE` outline on the active slab), cut/overhang treatment (trimmed slab widths in the tower plus a detached overhang piece tumbling at the tower's left edge), and material contrast between the bright active slab and the darker settled slabs. | Playing, `DEMO`, `BEST 0`, score 6, `AUDIO ON`; seven-slab tower with trimmed widths, detached rotating overhang piece at the left edge, active slab in motion above the support. | `node tmp/launch-electron.cjs tmp/s4-13-userdata -- --demo --demo-loop --demo-miss-at=14`; captured during the demo's ordinary slice at level 5 (window `win_000001`). | Seed `1` (renderer default). | 6 / no combo. | Final (new; retained). | `obs_000003` (workspace copy `tmp/s4-13-c.png`). |
 | `12-background-environment.png` | Final background/environment showcase — the finished Aurora Slate environment (deep indigo sky gradient, layered translucent ridge silhouettes, soft bokeh light motes) visible without obscuring gameplay geometry or HUD. | Playing, `DEMO`, `BEST 0`, score 0, `AUDIO ON`; base slab plus first active slab in motion; full aurora background visible behind the playfield and HUD band. | `node tmp/launch-electron.cjs tmp/s4-12d-userdata -- --demo --demo-loop --demo-miss-at=14`; captured at the start of a run (window `win_000015`). | Seed `1` (renderer default). | 0 / no combo. | Final (new; retained). | `obs_000170` (window `win_000015`, process `node-c08239`). |
 | `13-hud-ui.png` | Final HUD/UI showcase — finished HUD hierarchy and typography: centered score numeral, left `BEST` label with `DEMO` marker, right combo badge and `AUDIO ON` readout, separated from the playfield by the subtle `hud-frame` band; all readouts legible and unobstructed. | Playing, `DEMO`, `BEST 0`, score 8, combo x2, `AUDIO ON`; HUD band fully visible above the tower and active slab. | `node tmp/launch-electron.cjs tmp/s4-13-userdata -- --demo --demo-loop --demo-miss-at=14`; captured during the demo's Perfect streak (window `win_000001`). | Seed `1` (renderer default). | 8 / x2. | Final (new; retained). | `obs_000005` (workspace copy `tmp/s4-13-e.png`). |
+| `17-packaged-showcase.png` | Final polished gameplay showcase from the packaged Windows portable build launched outside the repository — readable HUD (`1`, `BEST 0`, `AUDIO ON`), base slab, narrowed sliced slab, active slab in motion, coherent Aurora Slate art (indigo sky, layered ridges, bokeh motes, frosted glass slabs), no `DEMO` marker, no debug overlay or diagnostic readout. | Playing (physical play, no demo flags), `BEST 0`, score 1, `AUDIO ON`; base slab plus a narrowed placed slab flush to the base's left edge and the next active slab in motion. | `node tmp/launch-packaged.cjs release/PerfectStack-portable.exe perfect-stack-packaged-run -- --enable-logging --log-file=<temp>/chromium.log` (cwd outside the repository, isolated `--user-data-dir`); SPACE (start), wait 500 ms, SPACE (slice placement, score 1); captured from the packaged window `win_000002`. | Seed `1` (renderer default). | 1 / no combo. | Final (new; retained). | `obs_000010` (full-frame crop `obs_000017`, workspace copy `tmp/p17-press2.png`). |
 
 ### Capture notes and limitations (Sprint 4)
 
@@ -97,6 +98,30 @@ earlier intermediate capture.
   overwritten; `03-title-aurora.png` and `09-game-over-new-best.png` were re-captured after the
   Sprint 3 Task 2 repair (previous versions remain in git history).
 
+### Capture notes and limitations (Sprint 4 Task 4 — packaged showcase)
+
+- **Launch command:** `node tmp/launch-packaged.cjs release/PerfectStack-portable.exe perfect-stack-packaged-run -- --enable-logging --log-file=<temp>/chromium.log`
+  (portable stub, working directory and `--user-data-dir` under `%TEMP%` outside the repository,
+  window `win_000002`, process `node-6db714`). The portable stub extracted to `%TEMP%` and
+  launched `Perfect Stack.exe` with `--app-path=...\resources\app.asar`.
+- **Physical play sequence:** Title (`obs_000008`) → SPACE start (`obs_000009`) → wait 500 ms,
+  SPACE slice placement, score 1 (`obs_000010`) → wait 1100 ms, SPACE complete miss → Game Over
+  `SCORE 1`, `BEST 1 · BEST COMBO 0`, `NEW BEST` (`obs_000014`) → `R` restart, score 0,
+  `BEST 1` (`obs_000016`). No demo flags and no state injection were used.
+- **Window facts:** title `Favur - Perfect Stack`, client capture 1079x1440 physical pixels at
+  150% monitor scale, estimated 720x960 logical pixels, non-resizable.
+- **Capture metadata:** native capture receipts report `source_receipt_unavailable` /
+  `application_scope_unknown` (`capture_status: unverified`) — a corroboration gap, not a
+  product failure; the pixels are retained and were visually inspected.
+- **Showcase frame limitation:** the detached falling overhang piece is not visible (the 900 ms
+  overhang lifetime expired before the capture); the slice is evidenced by the narrowed placed
+  slab width. No combo badge is shown (combo 0).
+- **Audio:** the HUD shows `AUDIO ON`; no audio-device output could be observed from the window
+  capture. Audio asset validity is covered by `tests/assetAudio.test.ts`.
+- **Full record:** `docs/packaged-play-validation.md` retains the packaging commands, artifact
+  sizes and SHA-256, packaged resource listing, launch facts, observation IDs, NSIS
+  install/launch/uninstall results and limitations.
+
 ## SOW Required Proof — Seventeen-Item Mapping
 
 Each SOW Required Proof item (`sow.md` §Visual Verification Protocol) mapped to the retained capture
@@ -120,7 +145,7 @@ whose pixels establish it. An image is reused for multiple items only where its 
 | 14 | Final HUD/UI showcase | `13-hud-ui.png` | Final | HUD hierarchy, typography and game-state readouts. |
 | 15 | Game Over from complete miss | `09-game-over-new-best.png` | Final | Game Over panel after a complete miss. |
 | 16 | New-best state | `09-game-over-new-best.png` | Final | `NEW BEST` badge on the Game Over panel. |
-| 17 | Final polished gameplay showcase suitable for a short-form demo | `17-packaged-showcase.png` | Pending — Sprint 4 Task 4 | Assigned to Task 4 (packaged outside-repository showcase); not yet captured. |
+| 17 | Final polished gameplay showcase suitable for a short-form demo | `17-packaged-showcase.png` | Final | Packaged portable build launched outside the repository; physical play at score 1 with a narrowed sliced slab and active slab, readable HUD, Aurora Slate art, no `DEMO` marker or debug overlay (`obs_000010`, crop `obs_000017`). |
 
 ## Shipped Art / Audio / UI Manifest
 
@@ -146,5 +171,15 @@ whose pixels establish it. An image is reused for multiple items only where its 
 
 ## Packaging Evidence
 
-`packaging-spike.log` retains the full `npm run dist` output, exit code, artifact path and byte
-size for `release/PerfectStack-portable.exe`, plus the packaged-artifact launch verification.
+`packaging-spike.log` retains the Sprint 1 `npm run dist` output, exit code, artifact path and
+byte size for `release/PerfectStack-portable.exe`, plus the packaged-artifact launch
+verification.
+
+`docs/packaged-play-validation.md` retains the Sprint 4 Task 4 record: the canonical
+`npm run dist` attempt (terminated at the 120 s command budget during NSIS 7z compression), the
+CLI-only override build (`npm exec -- electron-builder --win -c.compression=store -c.nsis.differentialPackage=false`,
+exit 0) that produced `release/PerfectStack-portable.exe` and
+`release/PerfectStack-Setup-0.1.0.exe`, their byte sizes and SHA-256, the packaged
+`resources/assets` and `app.asar` inspection, the outside-repository portable launch and
+physical play through complete-miss Game Over, the NSIS silent install/launch/uninstall
+results, and the retained limitations.
