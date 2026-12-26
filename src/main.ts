@@ -22,6 +22,8 @@ import path from 'node:path';
 import { app, BrowserWindow, ipcMain, Menu } from 'electron';
 import pino from 'pino';
 
+import { DEFAULT_DEMO_MISS_AT_LEVEL, parseDemoLaunchOptions } from './demo/demoController.js';
+import type { LaunchOptions } from './demo/demoController.js';
 import type { Logger } from './logging.js';
 import {
   createNoWritePersistencePort,
@@ -31,6 +33,7 @@ import {
   isValidPersistedData,
 } from './persistence/bestScore.js';
 import type { PersistenceFs, PersistencePort } from './persistence/bestScore.js';
+import { DEFAULT_SIM_CONFIG, InvalidConfigError } from './simulation/index.js';
 import { SHELL_QUIT_CHANNEL } from './spike-bridge.js';
 
 /** Exact window title required by SOW-REQ-001. */
@@ -51,6 +54,15 @@ export const SHELL_MUTE_CHANNEL = 'shell:mute-changed';
 export const SHELL_PERSISTENCE_LOAD_CHANNEL = 'shell:persistence-load';
 /** Must match `SHELL_PERSISTENCE_SAVE_CHANNEL` in `src/preload.ts`. */
 export const SHELL_PERSISTENCE_SAVE_CHANNEL = 'shell:persistence-save';
+/** Must match `SHELL_LAUNCH_OPTIONS_CHANNEL` in `src/preload.ts`. */
+export const SHELL_LAUNCH_OPTIONS_CHANNEL = 'shell:launch-options';
+
+/** Default launch options used when no demo flags were supplied. */
+const DEFAULT_LAUNCH_OPTIONS: LaunchOptions = Object.freeze({
+  demo: false,
+  demoMissAt: DEFAULT_DEMO_MISS_AT_LEVEL,
+  demoLoop: false,
+});
 
 /**
  * Window/display initialization failure (WIN-001).
@@ -128,6 +140,8 @@ export interface ShellIpcDependencies {
   readonly persistencePort: PersistencePort;
   readonly logger: Logger;
   readonly onQuit: () => void;
+  /** Parsed demo launch options exposed to the renderer over IPC. */
+  readonly launchOptions?: LaunchOptions;
 }
 
 /** Options selecting the persistence port flavour and filesystem seam. */
@@ -188,6 +202,15 @@ export function createShellPersistencePort(
 export function registerShellIpcHandlers(deps: ShellIpcDependencies): void {
   let loadWarningEmitted = false;
   let saveWarningEmitted = false;
+  const resolvedLaunchOptions: LaunchOptions = deps.launchOptions ?? DEFAULT_LAUNCH_OPTIONS;
+
+  deps.ipcMain.on(SHELL_LAUNCH_OPTIONS_CHANNEL, (event: IpcMainEventLike) => {
+    event.returnValue = {
+      demo: resolvedLaunchOptions.demo,
+      demoMissAt: resolvedLaunchOptions.demoMissAt,
+      demoLoop: resolvedLaunchOptions.demoLoop,
+    };
+  });
 
   deps.ipcMain.on(SHELL_QUIT_CHANNEL, () => {
     deps.logger.info({ event: 'shell-quit-requested' });
@@ -355,14 +378,45 @@ export async function createMainWindow(): Promise<BrowserWindow> {
   }
 }
 
+/**
+ * Parse demo launch flags, exiting the process with code 1 on invalid flags.
+ *
+ * @returns Parsed launch options, or `null` when startup already exited.
+ */
+function resolveLaunchOptionsOrExit(): LaunchOptions | null {
+  try {
+    return parseDemoLaunchOptions(process.argv, DEFAULT_SIM_CONFIG);
+  } catch (error: unknown) {
+    if (error instanceof InvalidConfigError) {
+      logger.error({
+        event: 'invalid-launch-options',
+        parameter: error.parameter,
+        value: error.value,
+        detail: error.message,
+      });
+      process.stderr.write(`${error.message}\n`);
+      app.exit(1);
+      return null;
+    }
+    throw error;
+  }
+}
+
 // Guard Electron auto-bootstrap so headless Node Vitest imports of this module
 // never touch Electron's lifecycle or open a window. `@types/node` types every
 // `process.versions` entry as `string`, so test key presence instead of
 // comparing a value the compiler believes is always defined.
-if (Object.hasOwn(process.versions, 'electron')) {
+function bootstrapElectronApp(): void {
   app.on('window-all-closed', () => {
     app.quit();
   });
+
+  // Parse demo launch flags before any window or run begins; invalid flags exit
+  // non-zero with a typed InvalidConfigError diagnostic (QAC-3.1000017).
+  const launchOptions = resolveLaunchOptionsOrExit();
+  if (launchOptions === null) {
+    return;
+  }
 
   void app
     .whenReady()
@@ -371,7 +425,11 @@ if (Object.hasOwn(process.versions, 'electron')) {
       // `--user-data-dir` launch flag is reflected before the renderer loads.
       const userDataDir = app.getPath('userData');
       const persistencePath = resolvePersistencePath(userDataDir);
-      const persistencePort = createShellPersistencePort(persistencePath, { noWrite: false });
+      // Demo launches inject the no-write persistence port so bests.json is
+      // never modified by autonomous play (ADR-008).
+      const persistencePort = createShellPersistencePort(persistencePath, {
+        noWrite: launchOptions.demo,
+      });
       registerShellIpcHandlers({
         ipcMain,
         persistencePort,
@@ -379,6 +437,7 @@ if (Object.hasOwn(process.versions, 'electron')) {
         onQuit: () => {
           app.quit();
         },
+        launchOptions,
       });
       logger.info({
         event: 'main-ready',
@@ -392,4 +451,8 @@ if (Object.hasOwn(process.versions, 'electron')) {
       logger.error({ code: 'WIN-001', event: 'startup-fatal', error: String(error) });
       app.exit(1);
     });
+}
+
+if (Object.hasOwn(process.versions, 'electron')) {
+  bootstrapElectronApp();
 }

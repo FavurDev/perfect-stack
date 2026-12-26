@@ -22,6 +22,17 @@
 
 import log from 'loglevel';
 
+import {
+  createDemoController,
+  DEFAULT_DEMO_MISS_AT_LEVEL,
+  validateDemoOptions,
+} from './demo/demoController.js';
+import type {
+  DemoCommandRecord,
+  DemoController,
+  DemoOptions,
+  LaunchOptions,
+} from './demo/demoController.js';
 import { createInputAdapter } from './input/input.js';
 import type { KeyEventTarget, PointerEventTarget } from './input/input.js';
 import type { Logger } from './logging.js';
@@ -222,6 +233,12 @@ export interface DispatcherOptions {
   readonly onMuteChange?: (muted: boolean) => void;
   /** Called after an accepted `quit`. */
   readonly onQuit?: () => void;
+  /**
+   * Called `stepsExecuted` times per `advanceClock` call with the frozen
+   * snapshot after the batch (the same final snapshot for multi-step frames).
+   * Never called on `Title` or `GameOver` (zero steps run).
+   */
+  readonly onAfterStep?: (snapshot: RunState) => void;
 }
 
 /** Single authoritative command dispatcher contract. */
@@ -238,6 +255,15 @@ export interface CommandDispatcher {
   getLastPlacement(): PlacementResult | null;
   /** Advance the bounded fixed-step clock and return the frozen snapshot. */
   advanceClock(frameDeltaMs: number): ClockAdvanceResult;
+  /**
+   * Register a listener invoked `stepsExecuted` times per `advanceClock` call
+   * with the frozen snapshot after the batch (the same final snapshot for
+   * multi-step frames).
+   *
+   * @param listener Callback receiving the frozen snapshot after the batch.
+   * @returns An unsubscribe function that removes the listener.
+   */
+  onStep(listener: (snapshot: RunState) => void): () => void;
   /** Stop accepting commands and reset the clock. */
   dispose(): void;
 }
@@ -323,6 +349,11 @@ export function createCommandDispatcher(options: DispatcherOptions): CommandDisp
   let inFlight = false;
   let disposed = false;
   let saveWarningEmitted = false;
+  // True once any accepted demo-origin command touched the current run. Only a
+  // fresh normal-origin start/restart resets it, so a demo-touched run finished
+  // manually still never writes normal-player bests (ADR-008).
+  let runTouchedByDemo = false;
+  const stepListeners = new Set<(snapshot: RunState) => void>();
 
   const getSnapshot = (): RunState => freezeSnapshot(currentState);
 
@@ -348,6 +379,7 @@ export function createCommandDispatcher(options: DispatcherOptions): CommandDisp
         currentState = startRun(currentState, config);
         lastPlacement = null;
         clock.reset();
+        runTouchedByDemo = context.origin === 'demo';
         return { accepted: true, snapshot: getSnapshot() };
       }
 
@@ -371,7 +403,14 @@ export function createCommandDispatcher(options: DispatcherOptions): CommandDisp
           }
           currentState = outcome.state;
           lastPlacement = outcome.result;
-          if (currentState.state === 'GameOver' && context.origin === 'normal') {
+          if (context.origin === 'demo') {
+            runTouchedByDemo = true;
+          }
+          if (
+            currentState.state === 'GameOver' &&
+            context.origin === 'normal' &&
+            !runTouchedByDemo
+          ) {
             const nextBestScore = Math.max(bests.bestScore, currentState.score);
             const nextBestCombo = Math.max(bests.bestCombo, currentState.bestCombo);
             if (nextBestScore > bests.bestScore || nextBestCombo > bests.bestCombo) {
@@ -419,6 +458,7 @@ export function createCommandDispatcher(options: DispatcherOptions): CommandDisp
         currentState = restart(currentState, config);
         lastPlacement = null;
         clock.reset();
+        runTouchedByDemo = context.origin === 'demo';
         return { accepted: true, snapshot: getSnapshot() };
       }
 
@@ -441,6 +481,17 @@ export function createCommandDispatcher(options: DispatcherOptions): CommandDisp
     }
     const result = clock.advance(frameDeltaMs, currentState, config);
     currentState = result.state;
+    if (result.stepsExecuted > 0) {
+      // The fixed-step clock executes steps internally; notify once per executed
+      // step so the demo controller can observe each step deterministically.
+      for (let stepIndex = 0; stepIndex < result.stepsExecuted; stepIndex += 1) {
+        const snapshot = getSnapshot();
+        options.onAfterStep?.(snapshot);
+        for (const listener of [...stepListeners]) {
+          listener(snapshot);
+        }
+      }
+    }
     return {
       state: getSnapshot(),
       stepsExecuted: result.stepsExecuted,
@@ -449,8 +500,16 @@ export function createCommandDispatcher(options: DispatcherOptions): CommandDisp
     };
   };
 
+  const onStep = (listener: (snapshot: RunState) => void): (() => void) => {
+    stepListeners.add(listener);
+    return (): void => {
+      stepListeners.delete(listener);
+    };
+  };
+
   const dispose = (): void => {
     disposed = true;
+    stepListeners.clear();
     clock.reset();
   };
 
@@ -461,6 +520,7 @@ export function createCommandDispatcher(options: DispatcherOptions): CommandDisp
     isMuted: (): boolean => muted,
     getLastPlacement: (): PlacementResult | null => lastPlacement,
     advanceClock,
+    onStep,
     dispose,
   };
 }
@@ -486,6 +546,121 @@ export function createCommandClient(
   };
 }
 
+/** Options for {@link createDemoLifecycleManager}. */
+export interface DemoLifecycleManagerOptions {
+  /** Shared authoritative dispatcher the demo client routes through. */
+  readonly dispatcher: CommandDispatcher;
+  /** Simulation configuration; defaults to `DEFAULT_SIM_CONFIG`. */
+  readonly config?: SimConfig;
+  /** Demo scheduling options validated eagerly at creation. */
+  readonly demoOptions: DemoOptions;
+  /** Optional structured logger for lifecycle diagnostics. */
+  readonly logger?: Logger;
+  /** Optional observer invoked once per emitted demo command record. */
+  readonly onCommandSent?: (record: DemoCommandRecord) => void;
+}
+
+/** Handle returned by {@link createDemoLifecycleManager}. */
+export interface DemoLifecycleManager {
+  /** Whether a demo controller is currently enabled and active. */
+  isEnabled(): boolean;
+  /** Enable Demo Mode; returns `false` when already enabled or disposed. */
+  enable(): boolean;
+  /** Disable Demo Mode and drop pending work without touching the run. */
+  disable(): boolean;
+  /** Toggle Demo Mode; returns the new enabled state. */
+  toggle(): boolean;
+  /** Tick the active demo controller, or `null` when disabled. */
+  tick(): DemoCommandRecord | null;
+  /** Permanently disable and drop the controller. Safe to call repeatedly. */
+  dispose(): void;
+}
+
+/**
+ * Create a lifecycle manager that enables, disables, and disposes a demo
+ * controller over the shared dispatcher without timers or extra listeners.
+ *
+ * @param options Dispatcher, configuration, demo options, and optional hooks.
+ * @returns A manager exposing `isEnabled()`, `enable()`, `disable()`, `toggle()`, `tick()`, and `dispose()`.
+ * @throws InvalidConfigError If configuration or demo options are invalid.
+ */
+export function createDemoLifecycleManager(
+  options: DemoLifecycleManagerOptions,
+): DemoLifecycleManager {
+  const config: SimConfig = options.config ?? DEFAULT_SIM_CONFIG;
+  assertValidConfig(config);
+  const validatedOptions = validateDemoOptions(options.demoOptions, config);
+
+  let activeController: DemoController | null = null;
+  let unsubscribeStep: (() => void) | null = null;
+  let disposed = false;
+
+  const isEnabled = (): boolean => activeController !== null && activeController.isActive();
+
+  const enable = (): boolean => {
+    if (disposed || isEnabled()) {
+      return false;
+    }
+    const demoClient = createCommandClient(options.dispatcher, 'demo');
+    activeController = createDemoController({
+      client: demoClient,
+      config,
+      demoOptions: validatedOptions,
+      ...(options.logger === undefined ? {} : { logger: options.logger }),
+      ...(options.onCommandSent === undefined ? {} : { onCommandSent: options.onCommandSent }),
+    });
+    // Tick the demo once per executed fixed step so it observes every step
+    // deterministically without timers or extra listeners on the window.
+    unsubscribeStep = options.dispatcher.onStep(() => {
+      activeController?.tick();
+    });
+    options.logger?.info({
+      event: 'demo-enabled',
+      missAtLevel: validatedOptions.missAtLevel,
+      loop: validatedOptions.loop,
+    });
+    return true;
+  };
+
+  const disable = (): boolean => {
+    if (activeController === null) {
+      return false;
+    }
+    unsubscribeStep?.();
+    unsubscribeStep = null;
+    activeController.dispose();
+    activeController = null;
+    options.logger?.info({ event: 'demo-disabled' });
+    return true;
+  };
+
+  const toggle = (): boolean => {
+    if (isEnabled()) {
+      disable();
+      return false;
+    }
+    enable();
+    return true;
+  };
+
+  const tick = (): DemoCommandRecord | null => {
+    if (activeController === null) {
+      return null;
+    }
+    return activeController.tick();
+  };
+
+  const dispose = (): void => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    disable();
+  };
+
+  return { isEnabled, enable, disable, toggle, tick, dispose };
+}
+
 const loglevelLogger = log.getLogger('perfect-stack-renderer');
 loglevelLogger.setLevel('info');
 
@@ -503,6 +678,49 @@ const rendererLogger: Logger = {
     loglevelLogger.error(context, message ?? '');
   },
 };
+
+/** Safe default launch options used when the shell bridge is absent or invalid. */
+const DEFAULT_LAUNCH_OPTIONS: LaunchOptions = Object.freeze({
+  demo: false,
+  demoMissAt: DEFAULT_DEMO_MISS_AT_LEVEL,
+  demoLoop: false,
+});
+
+/**
+ * Read validated launch options from the optional preload bridge.
+ *
+ * @param shellBridge Optional preload bridge exposing `getLaunchOptions()`.
+ * @returns Validated launch options, or safe defaults when unavailable.
+ */
+function readLaunchOptions(
+  shellBridge: Pick<ShellBridgeApi, 'getLaunchOptions'> | undefined,
+): LaunchOptions {
+  if (shellBridge === undefined || shellBridge.getLaunchOptions === undefined) {
+    return DEFAULT_LAUNCH_OPTIONS;
+  }
+  try {
+    const raw: unknown = shellBridge.getLaunchOptions();
+    if (typeof raw !== 'object' || raw === null) {
+      return DEFAULT_LAUNCH_OPTIONS;
+    }
+    const record = raw as Record<string, unknown>;
+    const demo = record['demo'];
+    const demoMissAt = record['demoMissAt'];
+    const demoLoop = record['demoLoop'];
+    if (
+      typeof demo === 'boolean' &&
+      typeof demoMissAt === 'number' &&
+      Number.isInteger(demoMissAt) &&
+      demoMissAt >= 1 &&
+      typeof demoLoop === 'boolean'
+    ) {
+      return { demo, demoMissAt, demoLoop };
+    }
+    return DEFAULT_LAUNCH_OPTIONS;
+  } catch {
+    return DEFAULT_LAUNCH_OPTIONS;
+  }
+}
 
 /** Render plain recoverable error text into the document body (no raw stack trace). */
 function renderRecoverableError(): void {
@@ -583,6 +801,7 @@ export function bootstrapRenderer(): void {
 
   try {
     const persistencePort = createRendererPersistencePort(window.shellBridge, rendererLogger);
+    const launchOptions: LaunchOptions = readLaunchOptions(window.shellBridge);
     const dispatcher = createCommandDispatcher({
       seed: 1,
       config: DEFAULT_SIM_CONFIG,
@@ -594,7 +813,24 @@ export function bootstrapRenderer(): void {
       onMuteChange: (muted) => {
         window.shellBridge?.reportMuteChanged(muted);
       },
+      onAfterStep: () => {
+        demoManager.tick();
+      },
     });
+    const demoManager: DemoLifecycleManager = createDemoLifecycleManager({
+      dispatcher,
+      config: DEFAULT_SIM_CONFIG,
+      demoOptions: {
+        missAtLevel: launchOptions.demoMissAt,
+        loop: launchOptions.demoLoop,
+        startDelaySteps: 18,
+        restartDelaySteps: 90,
+      },
+      logger: rendererLogger,
+    });
+    if (launchOptions.demo) {
+      demoManager.enable();
+    }
     const normalClient = createCommandClient(dispatcher, 'normal');
     const renderer = createFirstLightRenderer(
       adaptCanvasElement(canvas),
@@ -608,6 +844,9 @@ export function bootstrapRenderer(): void {
       getState: () => normalClient.getSnapshot().state,
       onCommand: (command) => {
         normalClient.send(command);
+      },
+      onToggleDemo: () => {
+        demoManager.toggle();
       },
     });
 
@@ -634,6 +873,11 @@ export function bootstrapRenderer(): void {
         const frameDeltaMs = lastTimestampMs === null ? 0 : Math.max(0, nowMs - lastTimestampMs);
         lastTimestampMs = nowMs;
         const clockResult = dispatcher.advanceClock(frameDeltaMs);
+        // Title and GameOver execute zero simulation steps, so tick the demo once
+        // per frame there to drive start/restart delays deterministically.
+        if (clockResult.stepsExecuted === 0) {
+          demoManager.tick();
+        }
         renderCurrent(clockResult.interpolationAlpha);
         rafId = window.requestAnimationFrame(tick);
       } catch (error) {
@@ -652,6 +896,7 @@ export function bootstrapRenderer(): void {
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
       }
+      demoManager.dispose();
       input.dispose();
       renderer.dispose();
       dispatcher.dispose();

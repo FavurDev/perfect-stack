@@ -73,6 +73,11 @@ export interface InputAdapterOptions {
   readonly getState: () => GameState;
   /** Called once per emitted command. */
   readonly onCommand: (command: GameCommand) => void;
+  /**
+   * Optional Demo Mode toggle bound to the `D` key. When omitted, `D` is
+   * ignored and emits no `GameCommand` (preserves the Milestone 2 contract).
+   */
+  readonly onToggleDemo?: () => void;
 }
 
 /** Handle returned by {@link createInputAdapter}. */
@@ -101,6 +106,11 @@ function isEscape(event: KeyEventLike): boolean {
   return event.code === 'Escape' || event.key === 'Escape';
 }
 
+/** True when the key event is the D (demo toggle) key. */
+function isDemoToggle(event: KeyEventLike): boolean {
+  return event.code === 'KeyD' || event.key.toLowerCase() === 'd';
+}
+
 /**
  * Attach physical input listeners and emit validated `GameCommand` values.
  *
@@ -112,6 +122,7 @@ export function createInputAdapter(options: InputAdapterOptions): InputAdapterHa
   let restartDown = false;
   let muteDown = false;
   let quitDown = false;
+  let demoToggleDown = false;
   let disposed = false;
 
   const resolvePrimaryActionCommand = (): GameCommand =>
@@ -167,7 +178,22 @@ export function createInputAdapter(options: InputAdapterOptions): InputAdapterHa
       return;
     }
 
-    // All other keys (including D, Enter, arrows) are ignored in Milestone 2.
+    if (isDemoToggle(event)) {
+      // D toggles Demo Mode locally and never emits a GameCommand (ADR-008).
+      if (options.onToggleDemo === undefined) {
+        return;
+      }
+      event.preventDefault();
+      if (event.repeat || demoToggleDown) {
+        return;
+      }
+      demoToggleDown = true;
+      options.logger.debug({ event: 'input-demo-toggle' });
+      options.onToggleDemo();
+      return;
+    }
+
+    // All other keys (including Enter and arrows) are ignored.
   };
 
   const handleKeyUp = (event: KeyEventLike): void => {
@@ -183,6 +209,9 @@ export function createInputAdapter(options: InputAdapterOptions): InputAdapterHa
     if (isEscape(event)) {
       quitDown = false;
     }
+    if (isDemoToggle(event)) {
+      demoToggleDown = false;
+    }
   };
 
   const handleBlur = (): void => {
@@ -191,6 +220,7 @@ export function createInputAdapter(options: InputAdapterOptions): InputAdapterHa
     restartDown = false;
     muteDown = false;
     quitDown = false;
+    demoToggleDown = false;
   };
 
   const handleMouseDown = (event: MouseEventLike): void => {

@@ -63,13 +63,13 @@ state directly and never writes the normal-player `bests.json`.
 
 Launch flags (passed to Electron after `.`):
 
-| Flag                       | Effect                                                                                   |
-| -------------------------- | ---------------------------------------------------------------------------------------- |
-| `--demo`                   | Start in Demo Mode (implies `--demo-loop` unless overridden)                             |
-| `--demo-miss-at=<level>`   | Level at which the demo performs its deliberate complete miss (positive integer, default `20`) |
-| `--demo-loop`              | Restart automatically after Game Over (default when `--demo` is set)                     |
-| `--no-demo-loop`           | Stop after the first Game Over instead of restarting                                     |
-| `--demo-loop=false`        | Equivalent to `--no-demo-loop`                                                           |
+| Flag                     | Effect                                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------- |
+| `--demo`                 | Start in Demo Mode (implies `--demo-loop` unless overridden)                                   |
+| `--demo-miss-at=<level>` | Level at which the demo performs its deliberate complete miss (positive integer, default `20`) |
+| `--demo-loop`            | Restart automatically after Game Over (default when `--demo` is set)                           |
+| `--no-demo-loop`         | Stop after the first Game Over instead of restarting                                           |
+| `--demo-loop=false`      | Equivalent to `--no-demo-loop`                                                                 |
 
 Example:
 

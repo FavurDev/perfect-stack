@@ -19,6 +19,7 @@
 
 import { contextBridge, ipcRenderer } from 'electron';
 
+import type { LaunchOptions } from './demo/demoController.js';
 import type { PersistedData } from './simulation/index.js';
 
 /** Must match `SHELL_QUIT_CHANNEL` in `src/main.ts` and `src/spike-bridge.ts`. */
@@ -29,6 +30,18 @@ const SHELL_MUTE_CHANNEL = 'shell:mute-changed';
 const SHELL_PERSISTENCE_LOAD_CHANNEL = 'shell:persistence-load';
 /** Must match `SHELL_PERSISTENCE_SAVE_CHANNEL` in `src/main.ts`. */
 const SHELL_PERSISTENCE_SAVE_CHANNEL = 'shell:persistence-save';
+/** Must match `SHELL_LAUNCH_OPTIONS_CHANNEL` in `src/main.ts`. */
+const SHELL_LAUNCH_OPTIONS_CHANNEL = 'shell:launch-options';
+
+/** Default demo miss level (matches `DEFAULT_DEMO_MISS_AT_LEVEL`). */
+const DEFAULT_DEMO_MISS_AT_LEVEL = 20;
+
+/** Safe default launch options returned when the shell reply is invalid. */
+const DEFAULT_LAUNCH_OPTIONS: LaunchOptions = Object.freeze({
+  demo: false,
+  demoMissAt: DEFAULT_DEMO_MISS_AT_LEVEL,
+  demoLoop: false,
+});
 
 /** Schema version accepted by the persistence bridge (matches `PERSISTENCE_SCHEMA_VERSION`). */
 const PERSISTENCE_SCHEMA_VERSION = 1;
@@ -53,6 +66,17 @@ export interface ShellBridgeApi {
    * @returns `true` only when the main process confirmed the atomic write.
    */
   savePersisted(data: PersistedData): boolean;
+  /**
+   * Synchronously read the parsed demo launch options from the main process.
+   *
+   * Optional so pre-existing bridge doubles that predate Demo Mode remain
+   * structurally compatible; the renderer falls back to safe defaults when the
+   * method is absent.
+   *
+   * @returns Validated launch options, or safe defaults when the reply is
+   *   missing or malformed.
+   */
+  getLaunchOptions?(): LaunchOptions;
 }
 
 declare global {
@@ -94,6 +118,28 @@ function isValidPersistedReply(value: unknown): value is PersistedData {
   return true;
 }
 
+/**
+ * Validate an untrusted launch-options reply from the main process.
+ *
+ * @param value Raw reply from `ipcRenderer.sendSync`.
+ * @returns `true` when `value` carries boolean `demo`/`demoLoop` and a positive
+ *   integer `demoMissAt`.
+ */
+function isValidLaunchOptionsReply(value: unknown): value is LaunchOptions {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record['demo'] !== 'boolean') {
+    return false;
+  }
+  if (typeof record['demoLoop'] !== 'boolean') {
+    return false;
+  }
+  const demoMissAt = record['demoMissAt'];
+  return typeof demoMissAt === 'number' && Number.isInteger(demoMissAt) && demoMissAt >= 1;
+}
+
 const shellBridge: ShellBridgeApi = {
   requestQuit(): void {
     ipcRenderer.send(SHELL_QUIT_CHANNEL);
@@ -115,6 +161,17 @@ const shellBridge: ShellBridgeApi = {
   savePersisted(data: PersistedData): boolean {
     const rawResult: unknown = ipcRenderer.sendSync(SHELL_PERSISTENCE_SAVE_CHANNEL, data);
     return rawResult === true;
+  },
+  getLaunchOptions(): LaunchOptions {
+    const rawResult: unknown = ipcRenderer.sendSync(SHELL_LAUNCH_OPTIONS_CHANNEL);
+    if (isValidLaunchOptionsReply(rawResult)) {
+      return {
+        demo: rawResult.demo,
+        demoMissAt: rawResult.demoMissAt,
+        demoLoop: rawResult.demoLoop,
+      };
+    }
+    return { ...DEFAULT_LAUNCH_OPTIONS };
   },
 };
 
