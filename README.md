@@ -81,7 +81,7 @@ Additional helper scripts:
 │   │   └── canvas.ts        # Fixed-step first-light Canvas 2D renderer and readout
 │   ├── input/
 │   │   └── input.ts         # Physical SPACE / left-click / R / M / Escape input adapter
-│   └── assets/              # Packaged static assets (copied to resources/assets)
+│   └── assets/              # Original Aurora Slate sprites, bundled Space Grotesk fonts + OFL.txt, and asset README
 ├── tests/                   # Vitest suites (tests/**/*.test.ts)
 ├── docs/                    # Design references: asset-ui-manifest.md, audio-direction.md, simulation-spikes.md
 ├── visual-proof/            # Retained captures (01-gui-window-spike.png, 02-first-light.png), manifest, packaging log
@@ -136,3 +136,37 @@ Live real-window observations (each from its own isolated `--user-data-dir` laun
 - **Run 3 — corrupt storage:** with malformed JSON (`{corrupt-json`) in `bests.json`, the exact `Favur - Perfect Stack` window still started, showed `BEST: 0`, `BEST COMBO: 0`, `SCORE 0`, `STATE: Title`, accepted a real SPACE start and a real SPACE placement (`SCORE 1`, `LEVEL: 1`, `LAST: SUCCESS (width 216px)`), and exited cleanly with no storage error surfaced to the player; the malformed file was left untouched.
 
 The proof manifest in `visual-proof/README.md` records the retained captures.
+
+## Visual Identity & Asset Provenance
+
+### Direction identity
+
+**Selected direction: `Aurora Slate`** — edge-lit frosted glass slabs stacked against a deep indigo
+night sky, with a warm amber cut face and a cyan Perfect pulse. The material story is _glass and
+light_: every slab is a translucent pane with a bright top edge, an inner refraction band and a
+crisp 2 px logical outline.
+
+**Rejected directions** (recorded in `docs/asset-ui-manifest.md` §1–§2): `Stone Monolith` (low
+active/settled contrast, no natural glow for Perfect feedback, ambiguous edges) and `Confection`
+(pastel palette collides with HUD contrast, undercuts the precision-arcade tone, poor overhang
+separation on a light field).
+
+### Bundled-asset provenance
+
+- **Sprites & UI art** (`src/assets/sprites/*.png` — 16 files): original work authored for Perfect
+  Stack via deterministic procedural RGBA generation following `docs/asset-ui-manifest.md`. No
+  third-party or protected art is bundled.
+- **Typography** (`src/assets/fonts/`): **Space Grotesk** (Regular 400, Medium 500, Bold 700),
+  unmodified static TTF binaries licensed under **SIL Open Font License 1.1 (OFL-1.1)**. Designer:
+  Florian Karsten. Copyright: "Copyright 2020 The Space Grotesk Project Authors
+  (https://github.com/floriankarsten/space-grotesk)". Accompanied by `src/assets/fonts/OFL.txt`.
+- **Audio** (`src/assets/sfx/*.wav` and `src/assets/music/*.ogg`): original Aurora Slate audio slots
+  defined in `docs/audio-direction.md` (produced in Sprint 3 Task 3).
+- **Full asset tree and replacement rules**: see `src/assets/README.md`.
+
+### Generated-media inspection limitations
+
+Task 1 verifies every saved PNG individually via automated image analysis (dimensions, RGBA
+transparency, subject bounds and Aurora Slate visual cohesion). In-window composited rendering,
+animation and live Chromium rasterization are verified in the subsequent Sprint 3 integration and
+visual-proof tasks (Tasks 2 and 5).
